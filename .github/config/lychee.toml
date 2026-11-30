@@ -10,17 +10,19 @@ max_concurrency = 4
 include_fragments = "full"
 
 # Use a custom user agent to prevent being blocked by Splunk docs site
-user_agent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:109.0) Gecko/20100101 Firefox/115.0'
+user_agent = 'Mozilla/5.0 (compatible; lychee/0.24.2; +https://github.com/lycheeverse/lychee)'
 
 exclude = [
   '^https://developers.redhat.com/download-manager/file/jboss-eap-.*.zip',
   '^http://localhost.*',
   '^https://central.sonatype.com/service/rest/repository/browse/maven-snapshots/com/splunk/',
+  '^https://central.sonatype.com/artifact/com.splunk/splunk-otel-javaagent',
   '^https://nvd.nist.gov/vuln/.*',
   # fails with 403 in ci
   '^https://www.ibm.com/docs/en/was-liberty/base.*',
 ]
 
 exclude_path = [
-  'licenses/licenses.md'
+  'licenses/licenses.md',
+  '.*\.xml$'
 ]

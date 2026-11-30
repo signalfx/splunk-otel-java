@@ -159,29 +159,37 @@ class EventProcessingChainTest {
   }
 
   @Test
-  void allocationSampleFromAnotherRecordingDoesNotInterruptCpuProfiling() {
-    IItem sample =
+  void allocationSampleFromAnotherRecordingDoesNotInterruptEventProcessing() {
+    // Given:
+    // Sample from another recording. The profiler is configured to use TLAB events.
+    IItem foreignJfrAllocSampleEvent =
         newEvent(newEventType(TLABProcessor.ALLOCATION_SAMPLE_EVENT_NAME), Instant.EPOCH);
-    when(eventReader.getStackTrace(sample)).thenReturn(mock(IMCStackTrace.class));
+    when(eventReader.getStackTrace(foreignJfrAllocSampleEvent)).thenReturn(mock(IMCStackTrace.class));
+
     IItem threadDump =
         newEvent(newEventType(ThreadDumpProcessor.EVENT_NAME), Instant.EPOCH.plusSeconds(1));
 
-    AllocationEventExporter exporter = mock(AllocationEventExporter.class);
+    AllocationEventExporter allocationExporter = mock(AllocationEventExporter.class);
     TLABProcessor processor =
         TLABProcessor.builder(ProfilerConfiguration.builder().setMemoryEnabled(true).build())
             .eventReader(eventReader)
-            .allocationEventExporter(exporter)
+            .allocationEventExporter(allocationExporter)
             .spanContextualizer(contextualizer)
             .build();
     EventProcessingChain chain =
         new EventProcessingChain(eventReader, contextualizer, threadDumpProcessor, processor);
 
-    chain.accept(sample, Instant.EPOCH);
+    // When:
+    chain.accept(foreignJfrAllocSampleEvent, Instant.EPOCH);
     chain.accept(threadDump, Instant.EPOCH);
     chain.flush();
 
+    // Then:
+    // Make sure thread dump was processed
     verify(threadDumpProcessor).accept(threadDump);
-    verify(exporter, never()).export(any(), any(), any());
+    // The profiler only accepts TLAB allocation events, so the native sample is
+    // skipped and there are no allocation events to export.
+    verify(allocationExporter, never()).export(any(), any(), any());
   }
 
   @Test

@@ -50,10 +50,14 @@ public class TLABProcessor {
   }
 
   public void accept(IItem event) {
-    // JFR shares events across recordings. Process only the allocation events we enabled.
-    if (!enabled || !isEnabledEvent(event.getType().getIdentifier())) {
+    if (!enabled) {
       return;
     }
+    // JFR shares events across recordings. Process only the allocation events we enabled.
+    if (!isEnabledEvent(event.getType().getIdentifier())) {
+      return;
+    }
+
     IMCStackTrace stackTrace = eventReader.getStackTrace(event);
     if (stackTrace == null) {
       return;

@@ -180,16 +180,26 @@ class JmxMetricsServiceTest {
     Path invalid = tempDir.resolve("invalid.yaml");
     Files.writeString(valid, defaultRuleWithMetric("test.metric.file"));
     Files.writeString(invalid, "rules: [not-a-rule]");
+
     var rules =
         config(
-            defaultRuleWithMetric("test.metric.inline")
-                + """
-                config:
-                  - "%s"
-                  - "%s"
-                  - "%s"
-                """
-                    .formatted(missing, invalid, valid));
+            """
+            rules:
+              - bean: splunk.test:type=DynamicCallMonitor
+                mapping:
+                  CallCount:
+                    metric: test.metric.inline
+                    type: counter
+                    unit: "{call}"
+            config:
+              - '%s'
+              - '%s'
+              - '%s'
+            """
+                .formatted(
+                    missing.toString().replace("'", "''"),
+                    invalid.toString().replace("'", "''"),
+                    valid.toString().replace("'", "''")));
 
     newService().start(rules);
 

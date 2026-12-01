@@ -22,8 +22,6 @@ import com.google.common.annotations.VisibleForTesting;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
 import io.opentelemetry.javaagent.extension.instrumentation.internal.AgentDistributionConfig;
-import io.opentelemetry.sdk.autoconfigure.declarativeconfig.DeclarativeConfiguration;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
 
@@ -35,8 +33,6 @@ public class JmxMetricInsightSupervisor implements AutoCloseable {
   private final JmxMetricsService metricsService;
   private final boolean enabled;
   @Nullable private DeclarativeConfigProperties configuration;
-  @Nullable private Map<String, Object> configurationSnapshot;
-  private boolean running;
   private boolean closed;
 
   @VisibleForTesting
@@ -46,13 +42,6 @@ public class JmxMetricInsightSupervisor implements AutoCloseable {
     this.metricsService = requireNonNull(metricsService, "metricsService");
     enabled = AgentDistributionConfig.get().isInstrumentationEnabled("jmx");
     configuration = startupConfiguration;
-    // TODO: This will be refactored when effective config reporting is implemented for JMX
-    // For now null is stored for env vars configuration, and first received remote config will set
-    // it to non-null
-    configurationSnapshot =
-        startupConfiguration == null || startupConfiguration.getPropertyKeys().isEmpty()
-            ? null
-            : DeclarativeConfigProperties.toMap(startupConfiguration);
   }
 
   public static JmxMetricInsightSupervisor initialize(
@@ -84,15 +73,14 @@ public class JmxMetricInsightSupervisor implements AutoCloseable {
     checkOpen();
     if (isEnabled()) {
       metricsService.start(configuration);
-      running = true;
     }
   }
 
   /**
    * Replaces the current configuration with a complete {@code instrumentation/development.java.jmx}
-   * node. Omitted settings use their defaults; an empty node resets collection to defaults.
-   * Identical configurations leave the running collection. Invalid rules leave the previous
-   * collection active and throws Exception, so the caller can handle the failure.
+   * node. Omitted settings use their defaults. An empty node resets collection to defaults.
+   *
+   * <p>Invalid inline rules cause an exception and leave the previous collection active.
    */
   public synchronized void applyConfiguration(DeclarativeConfigProperties update) throws Exception {
     checkOpen();
@@ -103,25 +91,8 @@ public class JmxMetricInsightSupervisor implements AutoCloseable {
       throw new IllegalStateException("Remote JMX updates require a JMX startup configuration");
     }
 
-    Map<String, Object> updated =
-        DeclarativeConfigProperties.toMap(requireNonNull(update, "update"));
-    if (running && updated.equals(configurationSnapshot)) {
-      return;
-    }
-
-    DeclarativeConfigProperties updatedConfiguration =
-        DeclarativeConfiguration.toConfigProperties(updated);
-    try {
-      metricsService.reconfigure(updatedConfiguration);
-    } catch (Exception e) {
-      // Validation failures keep the old collection; a failure after stopping it does not.
-      // Track the actual state so a later retry is not mistaken for an unchanged active config.
-      running = metricsService.isRunning();
-      throw e;
-    }
-    configuration = updatedConfiguration;
-    configurationSnapshot = updated;
-    running = true;
+    metricsService.reconfigure(requireNonNull(update, "update"));
+    configuration = update;
   }
 
   @Override
@@ -132,7 +103,6 @@ public class JmxMetricInsightSupervisor implements AutoCloseable {
     try {
       metricsService.close();
     } finally {
-      running = false;
       closed = true;
       instance.compareAndSet(this, null);
     }

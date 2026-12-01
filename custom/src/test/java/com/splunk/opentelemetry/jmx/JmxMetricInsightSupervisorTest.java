@@ -20,9 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
 import io.opentelemetry.instrumentation.config.bridge.DeclarativeConfigBridge;
@@ -143,27 +141,6 @@ class JmxMetricInsightSupervisorTest {
   }
 
   @Test
-  void shouldNotRestartWhenIdenticalRulesApplied() throws Exception {
-    JmxMetricsService service = mock(JmxMetricsService.class);
-    var startup = config("discovery:\n  delay: 1000\nmetrics:\n  excluded: [other.*]\n");
-    var supervisor = new JmxMetricInsightSupervisor(service, startup);
-    var update = config("discovery:\n  delay: 2000\n");
-
-    supervisor.applyConfiguration(update);
-    supervisor.applyConfiguration(update);
-    supervisor.applyConfiguration(DeclarativeConfigProperties.empty());
-    supervisor.applyConfiguration(DeclarativeConfigProperties.empty());
-
-    ArgumentCaptor<DeclarativeConfigProperties> configuration =
-        ArgumentCaptor.forClass(DeclarativeConfigProperties.class);
-    verify(service, times(2)).reconfigure(configuration.capture());
-    verifyNoMoreInteractions(service);
-    assertThat(DeclarativeConfigProperties.toMap(configuration.getAllValues().get(0)))
-        .isEqualTo(Map.of("discovery", Map.of("delay", 2000L)));
-    assertThat(configuration.getAllValues().get(1).getPropertyKeys()).isEmpty();
-  }
-
-  @Test
   void shouldUseStartupArgsSettings() {
     var startup =
         toDeclarativeConfigProperties(
@@ -192,23 +169,6 @@ class JmxMetricInsightSupervisorTest {
         .containsExactly("test.excluded");
     assertThat(collected.get("metrics").get("experimental").getScalarList("included", String.class))
         .containsExactly("tomcat.*");
-  }
-
-  @Test
-  void emptyRemoteUpdateResetsBridgedStartupAndRepeatedUpdatesDoNotRestart() throws Exception {
-    JmxMetricsService service = mock(JmxMetricsService.class);
-    var supervisor =
-        new JmxMetricInsightSupervisor(
-            service, toDeclarativeConfigProperties(Map.of("otel.jmx.config", "startup.yaml")));
-    cleanup.deferCleanup(supervisor);
-    supervisor.start();
-
-    supervisor.applyConfiguration(DeclarativeConfigProperties.empty());
-    supervisor.applyConfiguration(DeclarativeConfigProperties.empty());
-
-    var configuration = ArgumentCaptor.forClass(DeclarativeConfigProperties.class);
-    verify(service).reconfigure(configuration.capture());
-    assertThat(configuration.getValue().getPropertyKeys()).isEmpty();
   }
 
   private static DeclarativeConfigProperties toDeclarativeConfigProperties(

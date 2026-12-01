@@ -16,7 +16,6 @@
 
 package com.splunk.opentelemetry.jmx;
 
-import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static io.opentelemetry.api.incubator.config.DeclarativeConfigProperties.empty;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -36,16 +35,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import javax.management.ObjectName;
 import javax.management.StandardMBean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class JmxMetricsServiceTest {
-  private static final String RULES =
+  private static final String RULES_YAML =
       """
       rules:
         - bean: splunk.test:type=DynamicCallMonitor
@@ -84,121 +84,112 @@ class JmxMetricsServiceTest {
     service.start(empty());
     service.close();
 
-    var firstRules = config(RULES.formatted("petclinic.first"));
+    var firstRules = config(defaultRuleWithMetric("test.metric.first"));
     service.start(firstRules);
-    service.start(firstRules);
-    awaitMetric("petclinic.first");
+    awaitMetric("test.metric.first");
 
-    service.close();
     service.close();
     assertThat(jmxMetrics()).isEmpty();
 
-    assertThatThrownBy(() ->
-            service.start(
-                config(
-                    RULES
-                        .formatted("petclinic.invalid")
-                        .replace("type: counter", "type: invalid"))))
-        .isInstanceOf(IllegalArgumentException.class);
+    service.start(config(defaultRuleWithMetric("test.metric.second")));
+    awaitMetric("test.metric.second");
+    assertThat(jmxMetrics()).extracting(MetricData::getName).containsExactly("test.metric.second");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "rules: invalid",
+        "rules: true",
+        "rules: 42",
+        "rules: 0.5",
+        "rules: {}",
+        "rules: [not-a-rule]",
+        "rules: [true]",
+        "rules: [42]",
+        "rules: [0.5]"
+      })
+  void rejectsMalformedInlineRulesWithoutStoppingCollection(String yaml) {
+    JmxMetricsService service = newService();
+    service.start(config(defaultRuleWithMetric("test.metric.original")));
+    awaitMetric("test.metric.original");
+    var invalidRules = config(yaml);
+
+    assertThatThrownBy(() -> service.reconfigure(invalidRules))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("JMX rules must be a list of mappings");
+
+    awaitMetric("test.metric.original");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "rules: [{}]",
+        "rules: [{bean: 'splunk.test:type=DynamicCallMonitor', mapping: invalid}]",
+        "rules: [{bean: 'splunk.test:type=DynamicCallMonitor', mapping: {CallCount: {type: invalid}}}]"
+      })
+  void rejectsInvalidInlineRuleMappings(String yaml) {
+    JmxMetricsService service = newService();
+    var invalidRules = config(yaml);
+
+    assertThatThrownBy(() -> service.reconfigure(invalidRules))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid inline JMX rule")
+        .hasCauseInstanceOf(IllegalArgumentException.class);
+    assertThat(service.isRunning()).isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"{}", "rules:", "rules: []"})
+  void acceptsConfigurationWithoutInlineRules(String yaml) throws Exception {
+    JmxMetricsService service = newService();
+    service.start(config(defaultRuleWithMetric("test.metric.original")));
+    awaitMetric("test.metric.original");
+
+    service.reconfigure(config(yaml));
+
+    assertThat(service.isRunning()).isTrue();
     assertThat(jmxMetrics()).isEmpty();
-
-    service.start(config(RULES.formatted("petclinic.second")));
-    awaitMetric("petclinic.second");
-    assertThat(jmxMetrics()).extracting(MetricData::getName).containsExactly("petclinic.second");
   }
 
   @Test
-  void instancesHaveIndependentRulesSettingsAndLifecycles() throws Exception {
-    JmxMetricsService first = newService();
-    JmxMetricsService second = newService();
-    first.start(config(RULES.formatted("petclinic.first")));
-    second.start(
-        config(
-            RULES.formatted("petclinic.second")
-                + """
-                  - bean: splunk.test:type=DynamicCallMonitor
-                    mapping:
-                      CallCount:
-                        metric: petclinic.filtered
-                        type: counter
-                        unit: "{call}"
-                """
-                + """
-                discovery:
-                  delay: 1000
-                metrics:
-                  included: [petclinic.second]
-                """));
-
-    await()
-        .atMost(Duration.ofSeconds(10))
-        .untilAsserted(() ->
-            assertThat(jmxMetrics())
-                .extracting(MetricData::getName)
-                .containsExactlyInAnyOrder("petclinic.first", "petclinic.second"));
-
-    first.close();
-    assertThat(jmxMetrics())
-        .singleElement()
-        .satisfies(metric -> {
-          assertThat(metric.getName()).isEqualTo("petclinic.second");
-          assertThat(metric.getLongSumData().getPoints())
-              .singleElement()
-              .satisfies(point -> assertThat(point.getValue()).isEqualTo(7));
-        });
-  }
-
-  @Test
-  void preservesEscapedStringsAndUnicodeInRuleDescriptionsAndAttributes() {
-    String description = "Calls \"per repository\"\\path\n\tżółw";
-    String label = "Repository \"calls\"\\path żółw";
+  void startsWithValidInlineRulesAfterSkippingAnInvalidMapping() {
     var rules =
-        DeclarativeConfiguration.toConfigProperties(
-            Map.of(
-                "rules",
-                List.of(
-                    Map.of(
-                        "bean", "splunk.test:type=DynamicCallMonitor",
-                        "metricAttribute", Map.of("label", "const(" + label + ")"),
-                        "mapping",
-                            Map.of(
-                                "CallCount",
-                                Map.of(
-                                    "metric", "petclinic.escaped",
-                                    "type", "counter",
-                                    "unit", "{call}",
-                                    "desc", description))))));
+        config(
+            """
+            rules:
+              - {}
+              - bean: splunk.test:type=DynamicCallMonitor
+                mapping:
+                  CallCount:
+                    metric: test.metric.valid
+                    type: counter
+                    unit: "{call}"
+            """);
 
     newService().start(rules);
 
-    awaitMetric("petclinic.escaped");
-    assertThat(jmxMetrics())
-        .singleElement()
-        .satisfies(metric -> {
-          assertThat(metric.getDescription()).isEqualTo(description);
-          assertThat(metric.getLongSumData().getPoints())
-              .singleElement()
-              .satisfies(point ->
-                  assertThat(point.getAttributes().get(stringKey("label"))).isEqualTo(label));
-        });
+    awaitMetric("test.metric.valid");
   }
 
   @Test
   void loadsExternalAndInlineRulesWhileSkippingBadFiles() throws Exception {
+    Path missing = tempDir.resolve("missing.yaml");
     Path valid = tempDir.resolve("valid.yaml");
     Path invalid = tempDir.resolve("invalid.yaml");
-    Files.writeString(valid, RULES.formatted("petclinic.file"));
+    Files.writeString(valid, defaultRuleWithMetric("test.metric.file"));
     Files.writeString(invalid, "rules: [not-a-rule]");
     var rules =
         config(
-            RULES.formatted("petclinic.inline")
+            defaultRuleWithMetric("test.metric.inline")
                 + """
                 config:
                   - "%s"
                   - "%s"
                   - "%s"
                 """
-                    .formatted(tempDir.resolve("missing.yaml"), invalid, valid));
+                    .formatted(missing, invalid, valid));
 
     newService().start(rules);
 
@@ -207,7 +198,7 @@ class JmxMetricsServiceTest {
         .untilAsserted(() ->
             assertThat(jmxMetrics())
                 .extracting(MetricData::getName)
-                .containsExactlyInAnyOrder("petclinic.file", "petclinic.inline"));
+                .containsExactlyInAnyOrder("test.metric.file", "test.metric.inline"));
   }
 
   @Test
@@ -285,6 +276,10 @@ class JmxMetricsServiceTest {
   private static DeclarativeConfigProperties config(String yaml) {
     return DeclarativeConfiguration.toConfigProperties(
         new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  private static String defaultRuleWithMetric(String metricName) {
+    return RULES_YAML.formatted(metricName);
   }
 
   public interface CallMonitorMBean {

@@ -114,13 +114,14 @@ class JmxMetricInsightSupervisorTest {
 
     assertThat(metrics()).isEmpty();
     assertThatThrownBy(
-        () -> supervisor.applyConfiguration(config(RULES.formatted("test.supervisor.closed"))))
+            () -> supervisor.applyConfiguration(config(RULES.formatted("test.supervisor.closed"))))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("closed");
   }
 
   @Test
-  void shouldLeavePreviousMetricsWhenInvalidRulesApplied_andAcceptLaterValidRules() throws Exception {
+  void shouldLeavePreviousMetricsWhenInvalidRulesApplied_andAcceptLaterValidRules()
+      throws Exception {
     // Valid rules on startup
     var supervisor = createJmxSupervisor(RULES.formatted("test.supervisor.original"));
     supervisor.start();
@@ -210,7 +211,8 @@ class JmxMetricInsightSupervisorTest {
     assertThat(configuration.getValue().getPropertyKeys()).isEmpty();
   }
 
-  private static DeclarativeConfigProperties toDeclarativeConfigProperties(Map<String, String> properties) {
+  private static DeclarativeConfigProperties toDeclarativeConfigProperties(
+      Map<String, String> properties) {
     return DeclarativeConfigBridge.createInstrumentationConfig(
             DefaultConfigProperties.createFromMap(properties))
         .getInstrumentationConfig("jmx");

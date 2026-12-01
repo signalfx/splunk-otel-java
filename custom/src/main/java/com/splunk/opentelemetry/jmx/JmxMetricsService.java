@@ -80,7 +80,8 @@ final class JmxMetricsService implements AutoCloseable {
     return jmxCollector != null;
   }
 
-  private JmxTelemetry createTelemetry(DeclarativeConfigProperties jmxConfig, boolean continueOnError) {
+  private JmxTelemetry createTelemetry(
+      DeclarativeConfigProperties jmxConfig, boolean continueOnError) {
     JmxTelemetryBuilder builder = createBuilder(openTelemetry, jmxConfig);
     configure(builder, jmxConfig, continueOnError);
 
@@ -109,7 +110,8 @@ final class JmxMetricsService implements AutoCloseable {
 
   // visible for testing
   // Implementation copied from upstream JmxMetricInsightInstaller class
-  static void configure(JmxTelemetryBuilder jmx, DeclarativeConfigProperties config, boolean continueOnError) {
+  static void configure(
+      JmxTelemetryBuilder jmx, DeclarativeConfigProperties config, boolean continueOnError) {
     config.getScalarList("config", String.class, emptyList()).stream()
         .map(Paths::get)
         .forEach(path -> addFileRules(path, jmx));
@@ -136,16 +138,32 @@ final class JmxMetricsService implements AutoCloseable {
     }
   }
 
-  private static void addInlineRules(DeclarativeConfigProperties config, JmxTelemetryBuilder jmx, boolean continueOnError) {
-    for (DeclarativeConfigProperties rule : config.getStructuredList("rules", emptyList())) {
+  private static void addInlineRules(
+      DeclarativeConfigProperties config, JmxTelemetryBuilder jmx, boolean continueOnError) {
+    List<DeclarativeConfigProperties> ruleList = config.getStructuredList("rules");
+    if (ruleList == null) {
+      validateRulesNode(config);
+      return;
+    }
+
+    for (DeclarativeConfigProperties rule : ruleList) {
       try {
         Internal.addRule(jmx, DeclarativeConfigProperties.toMap(rule));
       } catch (RuntimeException e) {
         if (continueOnError) {
           logger.log(SEVERE, "Error while processing an inline JMX rule", e);
         } else {
-          throw new IllegalArgumentException("Invalid inline JMX rules", e);
+          throw new IllegalArgumentException("Invalid inline JMX rule", e);
         }
+      }
+    }
+  }
+
+  private static void validateRulesNode(DeclarativeConfigProperties config) {
+    if (config.getPropertyKeys().contains("rules")) {
+      Object rules = DeclarativeConfigProperties.toMap(config).get("rules");
+      if (rules != null && !emptyList().equals(rules)) {
+        throw new IllegalArgumentException("JMX rules must be a list of mappings");
       }
     }
   }

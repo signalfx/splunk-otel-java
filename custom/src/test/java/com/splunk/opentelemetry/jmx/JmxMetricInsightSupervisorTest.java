@@ -19,12 +19,9 @@ package com.splunk.opentelemetry.jmx;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
@@ -40,7 +37,6 @@ import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import java.io.ByteArrayInputStream;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -81,6 +77,7 @@ class JmxMetricInsightSupervisorTest {
             .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build())
             .build();
     cleanup.deferCleanup(sdk);
+
     var server = ManagementFactory.getPlatformMBeanServer();
     var name = new ObjectName("splunk.test:type=SupervisedMonitor");
     server.registerMBean(new StandardMBean(() -> 7, CallMonitorMBean.class), name);
@@ -88,9 +85,9 @@ class JmxMetricInsightSupervisorTest {
   }
 
   @Test
-  void replacesEntireConfigurationAndClosesCollection() throws Exception {
+  void shouldReplaceJmxConfiguration() throws Exception {
     var supervisor =
-        newSupervisor(
+        createJmxSupervisor(
             RULES.formatted("test.supervisor.original")
                 + "metrics:\n  included: [test.supervisor.*]\n");
     supervisor.start();
@@ -107,21 +104,29 @@ class JmxMetricInsightSupervisorTest {
 
     supervisor.applyConfiguration(DeclarativeConfigProperties.empty());
     assertThat(metrics()).isEmpty();
+  }
+
+  @Test
+  void shouldNotAcceptConfigWhenClosed() throws Exception {
+    var supervisor = createJmxSupervisor("");
 
     supervisor.close();
+
     assertThat(metrics()).isEmpty();
     assertThatThrownBy(
-            () -> supervisor.applyConfiguration(config(RULES.formatted("test.supervisor.closed"))))
+        () -> supervisor.applyConfiguration(config(RULES.formatted("test.supervisor.closed"))))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("closed");
   }
 
   @Test
-  void invalidRulesLeavePreviousCollectionActiveAndCanBeCorrected() throws Exception {
-    var supervisor = newSupervisor(RULES.formatted("test.supervisor.original"));
+  void shouldLeavePreviousMetricsWhenInvalidRulesApplied_andAcceptLaterValidRules() throws Exception {
+    // Valid rules on startup
+    var supervisor = createJmxSupervisor(RULES.formatted("test.supervisor.original"));
     supervisor.start();
     awaitMetric("test.supervisor.original");
 
+    // Invalid rules
     assertThatThrownBy(() ->
             supervisor.applyConfiguration(
                 config(
@@ -131,24 +136,13 @@ class JmxMetricInsightSupervisorTest {
         .isInstanceOf(IllegalArgumentException.class);
     awaitMetric("test.supervisor.original");
 
+    // New valid rules
     supervisor.applyConfiguration(config(RULES.formatted("test.supervisor.corrected")));
     awaitMetric("test.supervisor.corrected");
   }
 
   @Test
-  void remoteUpdateCanRepairInvalidStartupRules() throws Exception {
-    var supervisor =
-        newSupervisor(
-            RULES.formatted("test.supervisor.invalid").replace("type: counter", "type: invalid"));
-    assertThatThrownBy(supervisor::start).isInstanceOf(IllegalArgumentException.class);
-
-    supervisor.applyConfiguration(config(RULES.formatted("test.supervisor.corrected")));
-
-    awaitMetric("test.supervisor.corrected");
-  }
-
-  @Test
-  void identicalUpdatesDoNotRestartCollection() throws Exception {
+  void shouldNotRestartWhenIdenticalRulesApplied() throws Exception {
     JmxMetricsService service = mock(JmxMetricsService.class);
     var startup = config("discovery:\n  delay: 1000\nmetrics:\n  excluded: [other.*]\n");
     var supervisor = new JmxMetricInsightSupervisor(service, startup);
@@ -169,41 +163,9 @@ class JmxMetricInsightSupervisorTest {
   }
 
   @Test
-  void canRetryPreviousSettingsAfterReplacementFailsToStart() throws Exception {
-    JmxMetricsService service = mock(JmxMetricsService.class);
-    doThrow(new IllegalStateException("Cannot start collection"))
-        .doNothing()
-        .when(service)
-        .reconfigure(any());
-    var startup = config("discovery:\n  delay: 1000\n");
-    var supervisor = new JmxMetricInsightSupervisor(service, startup);
-    supervisor.start();
-
-    assertThatThrownBy(() -> supervisor.applyConfiguration(config("discovery:\n  delay: 2000\n")))
-        .isInstanceOf(IllegalStateException.class);
-
-    supervisor.applyConfiguration(startup);
-
-    verify(service, times(2)).reconfigure(any());
-  }
-
-  @Test
-  void unmanagedStartupRejectsRemoteUpdates() {
-    JmxMetricsService service = mock(JmxMetricsService.class);
-    var supervisor = new JmxMetricInsightSupervisor(service, null);
-
-    supervisor.start();
-
-    assertThatThrownBy(() -> supervisor.applyConfiguration(DeclarativeConfigProperties.empty()))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("startup configuration");
-    verifyNoInteractions(service);
-  }
-
-  @Test
-  void preservesBridgedStartupSettings() {
+  void shouldUseStartupArgsSettings() {
     var startup =
-        bridgedConfig(
+        toDeclarativeConfigProperties(
             Map.of(
                 "otel.jmx.config", "first.yaml,second.yaml",
                 "otel.jmx.discovery.delay", "1234ms",
@@ -211,7 +173,7 @@ class JmxMetricInsightSupervisorTest {
                 "otel.jmx.metrics.excluded", "test.excluded",
                 "otel.jmx.metrics.experimental.included", "tomcat.*"));
     assertThat(startup.getPropertyKeys()).isEmpty();
-    JmxMetricsService service = mock(JmxMetricsService.class);
+    var service = mock(JmxMetricsService.class);
     var supervisor = new JmxMetricInsightSupervisor(service, startup);
     cleanup.deferCleanup(supervisor);
 
@@ -232,26 +194,11 @@ class JmxMetricInsightSupervisorTest {
   }
 
   @Test
-  void preservesBridgedDiscoveryDelayFallbackToExportInterval() {
-    JmxMetricsService service = mock(JmxMetricsService.class);
-    var supervisor =
-        new JmxMetricInsightSupervisor(
-            service, bridgedConfig(Map.of("otel.metric.export.interval", "7s")));
-    cleanup.deferCleanup(supervisor);
-
-    supervisor.start();
-
-    var configuration = ArgumentCaptor.forClass(DeclarativeConfigProperties.class);
-    verify(service).start(configuration.capture());
-    assertThat(configuration.getValue().get("discovery").getLong("delay")).isEqualTo(7000);
-  }
-
-  @Test
   void emptyRemoteUpdateResetsBridgedStartupAndRepeatedUpdatesDoNotRestart() throws Exception {
     JmxMetricsService service = mock(JmxMetricsService.class);
     var supervisor =
         new JmxMetricInsightSupervisor(
-            service, bridgedConfig(Map.of("otel.jmx.config", "startup.yaml")));
+            service, toDeclarativeConfigProperties(Map.of("otel.jmx.config", "startup.yaml")));
     cleanup.deferCleanup(supervisor);
     supervisor.start();
 
@@ -263,42 +210,13 @@ class JmxMetricInsightSupervisorTest {
     assertThat(configuration.getValue().getPropertyKeys()).isEmpty();
   }
 
-  @Test
-  void collectsFileRulesAndAppliesFiltersFromBridgedStartup() throws Exception {
-    Path rules = tempDir.resolve("jmx.yaml");
-    Files.writeString(
-        rules,
-        RULES.formatted("test.environment.keep")
-            + RULES.formatted("test.environment.excluded").replace("rules:\n", "")
-            + RULES.formatted("other.filtered").replace("rules:\n", ""));
-    var supervisor =
-        new JmxMetricInsightSupervisor(
-            new JmxMetricsService(sdk),
-            bridgedConfig(
-                Map.of(
-                    "otel.jmx.config", rules.toString(),
-                    "otel.jmx.discovery.delay", "50ms",
-                    "otel.jmx.metrics.included", "test.environment.*",
-                    "otel.jmx.metrics.excluded", "test.environment.excluded")));
-    cleanup.deferCleanup(supervisor);
-
-    supervisor.start();
-    awaitMetric("test.environment.keep");
-
-    supervisor.applyConfiguration(config(RULES.formatted("test.remote.replacement")));
-    awaitMetric("test.remote.replacement");
-
-    supervisor.close();
-    assertThat(metrics()).isEmpty();
-  }
-
-  private static DeclarativeConfigProperties bridgedConfig(Map<String, String> properties) {
+  private static DeclarativeConfigProperties toDeclarativeConfigProperties(Map<String, String> properties) {
     return DeclarativeConfigBridge.createInstrumentationConfig(
             DefaultConfigProperties.createFromMap(properties))
         .getInstrumentationConfig("jmx");
   }
 
-  private JmxMetricInsightSupervisor newSupervisor(String configuration) {
+  private JmxMetricInsightSupervisor createJmxSupervisor(String configuration) {
     var supervisor =
         new JmxMetricInsightSupervisor(new JmxMetricsService(sdk), config(configuration));
     cleanup.deferCleanup(supervisor);

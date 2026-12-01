@@ -66,12 +66,12 @@ final class JmxMetricsService implements AutoCloseable {
       return;
     }
 
-    jmxCollector = createTelemetry(jmxConfig).start();
+    jmxCollector = createTelemetry(jmxConfig, true).start();
   }
 
   /** Validates replacement settings before stopping the current collection. */
   void reconfigure(DeclarativeConfigProperties jmxConfig) throws Exception {
-    JmxTelemetry telemetry = createTelemetry(jmxConfig);
+    JmxTelemetry telemetry = createTelemetry(jmxConfig, false);
     close();
     jmxCollector = telemetry.start();
   }
@@ -80,9 +80,9 @@ final class JmxMetricsService implements AutoCloseable {
     return jmxCollector != null;
   }
 
-  private JmxTelemetry createTelemetry(DeclarativeConfigProperties jmxConfig) {
+  private JmxTelemetry createTelemetry(DeclarativeConfigProperties jmxConfig, boolean continueOnError) {
     JmxTelemetryBuilder builder = createBuilder(openTelemetry, jmxConfig);
-    configure(builder, jmxConfig);
+    configure(builder, jmxConfig, continueOnError);
 
     return builder.build();
   }
@@ -109,12 +109,12 @@ final class JmxMetricsService implements AutoCloseable {
 
   // visible for testing
   // Implementation copied from upstream JmxMetricInsightInstaller class
-  static void configure(JmxTelemetryBuilder jmx, DeclarativeConfigProperties config) {
+  static void configure(JmxTelemetryBuilder jmx, DeclarativeConfigProperties config, boolean continueOnError) {
     config.getScalarList("config", String.class, emptyList()).stream()
         .map(Paths::get)
         .forEach(path -> addFileRules(path, jmx));
 
-    addInlineRules(config, jmx);
+    addInlineRules(config, jmx, continueOnError);
 
     List<String> unstableInclude =
         config
@@ -136,12 +136,16 @@ final class JmxMetricsService implements AutoCloseable {
     }
   }
 
-  private static void addInlineRules(DeclarativeConfigProperties config, JmxTelemetryBuilder jmx) {
+  private static void addInlineRules(DeclarativeConfigProperties config, JmxTelemetryBuilder jmx, boolean continueOnError) {
     for (DeclarativeConfigProperties rule : config.getStructuredList("rules", emptyList())) {
       try {
         Internal.addRule(jmx, DeclarativeConfigProperties.toMap(rule));
       } catch (RuntimeException e) {
-        logger.log(SEVERE, "Error while loading an inline JMX rule", e);
+        if (continueOnError) {
+          logger.log(SEVERE, "Error while processing an inline JMX rule", e);
+        } else {
+          throw new IllegalArgumentException("Invalid inline JMX rules", e);
+        }
       }
     }
   }

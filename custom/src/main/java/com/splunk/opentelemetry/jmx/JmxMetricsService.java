@@ -67,6 +67,7 @@ final class JmxMetricsService implements AutoCloseable {
     }
 
     jmxCollector = createTelemetry(jmxConfig, true).start();
+    logger.info("JMX metrics collection started");
   }
 
   /** Validates replacement settings before stopping the current collection. */
@@ -74,6 +75,7 @@ final class JmxMetricsService implements AutoCloseable {
     JmxTelemetry telemetry = createTelemetry(jmxConfig, false);
     close();
     jmxCollector = telemetry.start();
+    logger.info("JMX metrics collection reconfigured");
   }
 
   boolean isRunning() {
@@ -109,7 +111,7 @@ final class JmxMetricsService implements AutoCloseable {
   }
 
   // visible for testing
-  // Implementation copied from upstream JmxMetricInsightInstaller class
+  // Implementation copied from upstream JmxMetricInsightInstaller class.
   static void configure(
       JmxTelemetryBuilder jmx, DeclarativeConfigProperties config, boolean continueOnError) {
     config.getScalarList("config", String.class, emptyList()).stream()
@@ -124,8 +126,8 @@ final class JmxMetricsService implements AutoCloseable {
             .get("experimental")
             .getScalarList("included", String.class, emptyList());
     // JVM rules overlap with runtime-telemetry.
-    jmx.setInternalMetricsSystemFilter(IncludeExclude.builder().setExcluded("jvm").build());
-    jmx.setInternalMetricsUnstableMetricsFilter(
+    jmx.setBundledMetricsSystemFilter(IncludeExclude.builder().setExcluded("jvm").build());
+    jmx.setUnstableBundledMetricsFilter(
         unstableInclude.isEmpty()
             ? IncludeExclude.builder().setExcluded("*").build()
             : IncludeExclude.builder().setIncluded(unstableInclude).build());

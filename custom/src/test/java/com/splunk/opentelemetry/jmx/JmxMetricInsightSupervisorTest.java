@@ -67,7 +67,7 @@ class JmxMetricInsightSupervisorTest {
   }
 
   @Test
-  void shouldReplaceJmxConfiguration() throws Exception {
+  void supervisorReplacesJmxConfiguration() throws Exception {
     var sdk =
         OpenTelemetrySdk.builder()
             .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build())
@@ -98,7 +98,7 @@ class JmxMetricInsightSupervisorTest {
   }
 
   @Test
-  void shouldNotAcceptConfigWhenClosed() throws Exception {
+  void closedSupervisorRejectsRemoteUpdates() throws Exception {
     var service = mock(JmxMetricsService.class);
     var supervisor = new JmxMetricInsightSupervisor(service, empty());
     cleanup.deferCleanup(supervisor);
@@ -113,7 +113,7 @@ class JmxMetricInsightSupervisorTest {
   }
 
   @Test
-  void shouldRetainConfigurationWhenServiceRejectsUpdate() throws Exception {
+  void supervisorRetainsConfigurationWhenServiceRejectsUpdate() throws Exception {
     var startup = config("discovery: {delay: 1000}");
     var update = config("discovery: {delay: 2000}");
     var service = mock(JmxMetricsService.class);

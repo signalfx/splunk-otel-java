@@ -16,39 +16,36 @@
 
 package com.splunk.opentelemetry.jmx;
 
+import static io.opentelemetry.api.incubator.config.DeclarativeConfigProperties.empty;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
-import io.opentelemetry.instrumentation.config.bridge.DeclarativeConfigBridge;
 import io.opentelemetry.instrumentation.testing.internal.AutoCleanupExtension;
 import io.opentelemetry.javaagent.extension.instrumentation.internal.AgentDistributionConfig;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.DeclarativeConfiguration;
-import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import java.io.ByteArrayInputStream;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import javax.management.ObjectName;
 import javax.management.StandardMBean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
-import org.junit.jupiter.api.io.TempDir;
-import org.mockito.ArgumentCaptor;
 
 class JmxMetricInsightSupervisorTest {
-  private static final String RULES =
+  private static final String RULES_YAML =
       """
       rules:
         - bean: splunk.test:type=SupervisedMonitor
@@ -61,16 +58,17 @@ class JmxMetricInsightSupervisorTest {
 
   @RegisterExtension static final AutoCleanupExtension cleanup = AutoCleanupExtension.create();
 
-  @TempDir Path tempDir;
-
   private final InMemoryMetricReader reader = InMemoryMetricReader.create();
-  private OpenTelemetrySdk sdk;
 
   @BeforeEach
-  void setUp() throws Exception {
+  void resetAgentConfig() {
     AgentDistributionConfig.resetForTest();
     cleanup.deferCleanup(AgentDistributionConfig::resetForTest);
-    sdk =
+  }
+
+  @Test
+  void shouldReplaceJmxConfiguration() throws Exception {
+    var sdk =
         OpenTelemetrySdk.builder()
             .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build())
             .build();
@@ -80,109 +78,54 @@ class JmxMetricInsightSupervisorTest {
     var name = new ObjectName("splunk.test:type=SupervisedMonitor");
     server.registerMBean(new StandardMBean(() -> 7, CallMonitorMBean.class), name);
     cleanup.deferCleanup(() -> server.unregisterMBean(name));
-  }
-
-  @Test
-  void shouldReplaceJmxConfiguration() throws Exception {
     var supervisor =
-        createJmxSupervisor(
-            RULES.formatted("test.supervisor.original")
-                + "metrics:\n  included: [test.supervisor.*]\n");
+        new JmxMetricInsightSupervisor(
+            new JmxMetricsService(sdk),
+            config(
+                defaultRuleWithMetric("test.supervisor.original")
+                    + "metrics:\n  included: [test.supervisor.*]\n"));
+    cleanup.deferCleanup(supervisor);
+
     supervisor.start();
     awaitMetric("test.supervisor.original");
 
-    supervisor.applyConfiguration(config(RULES.formatted("test.supervisor.updated")));
-    awaitMetric("test.supervisor.updated");
-
     // The complete replacement drops the startup inclusion filter.
-    supervisor.applyConfiguration(config(RULES.formatted("other.allowed")));
+    supervisor.applyConfiguration(config(defaultRuleWithMetric("other.allowed")));
     awaitMetric("other.allowed");
-    supervisor.applyConfiguration(config(RULES.formatted("test.supervisor.restored")));
-    awaitMetric("test.supervisor.restored");
 
-    supervisor.applyConfiguration(DeclarativeConfigProperties.empty());
+    supervisor.applyConfiguration(empty());
     assertThat(metrics()).isEmpty();
   }
 
   @Test
   void shouldNotAcceptConfigWhenClosed() throws Exception {
-    var supervisor = createJmxSupervisor("");
+    var service = mock(JmxMetricsService.class);
+    var supervisor = new JmxMetricInsightSupervisor(service, empty());
+    cleanup.deferCleanup(supervisor);
 
     supervisor.close();
 
-    assertThat(metrics()).isEmpty();
-    assertThatThrownBy(
-            () -> supervisor.applyConfiguration(config(RULES.formatted("test.supervisor.closed"))))
+    assertThatThrownBy(() -> supervisor.applyConfiguration(empty()))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("closed");
+    verify(service).close();
+    verifyNoMoreInteractions(service);
   }
 
   @Test
-  void shouldLeavePreviousMetricsWhenInvalidRulesApplied_andAcceptLaterValidRules()
-      throws Exception {
-    // Valid rules on startup
-    var supervisor = createJmxSupervisor(RULES.formatted("test.supervisor.original"));
-    supervisor.start();
-    awaitMetric("test.supervisor.original");
-
-    // Invalid rules
-    assertThatThrownBy(() ->
-            supervisor.applyConfiguration(
-                config(
-                    RULES
-                        .formatted("test.supervisor.invalid")
-                        .replace("type: counter", "type: invalid"))))
-        .isInstanceOf(IllegalArgumentException.class);
-    awaitMetric("test.supervisor.original");
-
-    // New valid rules
-    supervisor.applyConfiguration(config(RULES.formatted("test.supervisor.corrected")));
-    awaitMetric("test.supervisor.corrected");
-  }
-
-  @Test
-  void shouldUseStartupArgsSettings() {
-    var startup =
-        toDeclarativeConfigProperties(
-            Map.of(
-                "otel.jmx.config", "first.yaml,second.yaml",
-                "otel.jmx.discovery.delay", "1234ms",
-                "otel.jmx.metrics.included", "test.*",
-                "otel.jmx.metrics.excluded", "test.excluded",
-                "otel.jmx.metrics.experimental.included", "tomcat.*"));
-    assertThat(startup.getPropertyKeys()).isEmpty();
+  void shouldRetainConfigurationWhenServiceRejectsUpdate() throws Exception {
+    var startup = config("discovery: {delay: 1000}");
+    var update = config("discovery: {delay: 2000}");
     var service = mock(JmxMetricsService.class);
+    var rejection = new IllegalArgumentException("Invalid JMX configuration");
+    doThrow(rejection).when(service).reconfigure(update);
     var supervisor = new JmxMetricInsightSupervisor(service, startup);
     cleanup.deferCleanup(supervisor);
 
+    assertThatThrownBy(() -> supervisor.applyConfiguration(update)).isSameAs(rejection);
+
     supervisor.start();
-
-    var configuration = ArgumentCaptor.forClass(DeclarativeConfigProperties.class);
-    verify(service).start(configuration.capture());
-    var collected = configuration.getValue();
-    assertThat(collected.getScalarList("config", String.class))
-        .containsExactly("first.yaml", "second.yaml");
-    assertThat(collected.get("discovery").getLong("delay")).isEqualTo(1234);
-    assertThat(collected.get("metrics").getScalarList("included", String.class))
-        .containsExactly("test.*");
-    assertThat(collected.get("metrics").getScalarList("excluded", String.class))
-        .containsExactly("test.excluded");
-    assertThat(collected.get("metrics").get("experimental").getScalarList("included", String.class))
-        .containsExactly("tomcat.*");
-  }
-
-  private static DeclarativeConfigProperties toDeclarativeConfigProperties(
-      Map<String, String> properties) {
-    return DeclarativeConfigBridge.createInstrumentationConfig(
-            DefaultConfigProperties.createFromMap(properties))
-        .getInstrumentationConfig("jmx");
-  }
-
-  private JmxMetricInsightSupervisor createJmxSupervisor(String configuration) {
-    var supervisor =
-        new JmxMetricInsightSupervisor(new JmxMetricsService(sdk), config(configuration));
-    cleanup.deferCleanup(supervisor);
-    return supervisor;
+    verify(service).start(startup);
   }
 
   private void awaitMetric(String name) {
@@ -209,6 +152,10 @@ class JmxMetricInsightSupervisorTest {
   private static DeclarativeConfigProperties config(String yaml) {
     return DeclarativeConfiguration.toConfigProperties(
         new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  private static String defaultRuleWithMetric(String metricName) {
+    return RULES_YAML.formatted(metricName);
   }
 
   public interface CallMonitorMBean {

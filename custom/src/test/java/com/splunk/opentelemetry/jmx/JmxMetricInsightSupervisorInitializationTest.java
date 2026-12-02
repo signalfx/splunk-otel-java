@@ -21,6 +21,7 @@ import static io.opentelemetry.sdk.autoconfigure.AutoConfigureUtil.getConfigProv
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
@@ -211,6 +212,40 @@ class JmxMetricInsightSupervisorInitializationTest {
         assertThat(configuration.getValue().get("discovery").getLong("delay")).isEqualTo(1000);
       }
     }
+  }
+
+  @Test
+  void supervisorUsesPropertyBasedJmxSettings() {
+    var properties =
+        DefaultConfigProperties.createFromMap(
+            Map.of(
+                "otel.jmx.config", "first.yaml,second.yaml",
+                "otel.jmx.discovery.delay", "1234ms",
+                "otel.jmx.metrics.included", "test.*",
+                "otel.jmx.metrics.excluded", "test.excluded",
+                "otel.jmx.metrics.experimental.included", "tomcat.*"));
+    var startup =
+        DeclarativeConfigBridge.createInstrumentationConfig(properties)
+            .getInstrumentationConfig("jmx");
+    assertThat(startup.getPropertyKeys()).isEmpty();
+    var service = mock(JmxMetricsService.class);
+    var supervisor = new JmxMetricInsightSupervisor(service, startup);
+    cleanup.deferCleanup(supervisor);
+
+    supervisor.start();
+
+    var configuration = ArgumentCaptor.forClass(DeclarativeConfigProperties.class);
+    verify(service).start(configuration.capture());
+    var collected = configuration.getValue();
+    assertThat(collected.getScalarList("config", String.class))
+        .containsExactly("first.yaml", "second.yaml");
+    assertThat(collected.get("discovery").getLong("delay")).isEqualTo(1234);
+    assertThat(collected.get("metrics").getScalarList("included", String.class))
+        .containsExactly("test.*");
+    assertThat(collected.get("metrics").getScalarList("excluded", String.class))
+        .containsExactly("test.excluded");
+    assertThat(collected.get("metrics").get("experimental").getScalarList("included", String.class))
+        .containsExactly("tomcat.*");
   }
 
   private static void assertDisabledSupervisor(

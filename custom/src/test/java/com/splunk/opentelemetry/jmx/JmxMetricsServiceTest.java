@@ -127,17 +127,29 @@ class JmxMetricsServiceTest {
       strings = {
         "rules: [{}]",
         "rules: [{bean: 'splunk.test:type=DynamicCallMonitor', mapping: invalid}]",
-        "rules: [{bean: 'splunk.test:type=DynamicCallMonitor', mapping: {CallCount: {type: invalid}}}]"
+        """
+        rules:
+          - bean: splunk.test:type=DynamicCallMonitor
+            mapping:
+              CallCount:
+                metric: test.metric.invalid
+                type: invalid
+        """
       })
-  void rejectsInvalidInlineRuleMappings(String yaml) {
+  void rejectsInvalidInlineRuleMappingsWithoutStoppingCollection(String yaml) throws Exception {
     JmxMetricsService service = newService();
+    service.start(config(defaultRuleWithMetric("test.metric.original")));
+    awaitMetric("test.metric.original");
     var invalidRules = config(yaml);
 
     assertThatThrownBy(() -> service.reconfigure(invalidRules))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid inline JMX rule")
         .hasCauseInstanceOf(IllegalArgumentException.class);
-    assertThat(service.isRunning()).isFalse();
+    awaitMetric("test.metric.original");
+
+    service.reconfigure(config(defaultRuleWithMetric("test.metric.corrected")));
+    awaitMetric("test.metric.corrected");
   }
 
   @ParameterizedTest

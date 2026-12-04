@@ -88,6 +88,11 @@ We publish [snapshot builds](https://central.sonatype.com/service/rest/repositor
 with every merge to the `main` branch. Snapshots are primarily intended to test new functionality and are not recommended
 for production use.
 
+## Software bill of materials
+
+Releases and snapshots of `splunk-otel-javaagent` include an SPDX JSON SBOM (Maven classifier `spdx`).
+It is also attached to GitHub releases. Generate it locally with `./gradlew spdxSbom`; the output is in `agent/build/spdx/`.
+
 ## Upgrades
 
 For information and best practices around upgrades, see the [Upgrading documentation](https://help.splunk.com/en/splunk-observability-cloud/manage-data/available-data-sources/supported-integrations-in-splunk-observability-cloud/apm-instrumentation/instrument-a-java-application/instrument-your-java-application#upgrade-the-splunk-distribution-of-opentelemetry-java-0).

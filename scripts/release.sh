@@ -50,6 +50,7 @@ build_project() {
   mv "agent-csa-bundle/build/libs/splunk-otel-javaagent-csa-${release_version}.jar" dist/splunk-otel-javaagent-csa.jar
   mv "agent-csa-bundle/build/libs/splunk-otel-javaagent-csa-${release_version}.jar.asc" dist/splunk-otel-javaagent-csa.jar.asc
   mv "metadata-generator/build/splunk-otel-java-metadata.yaml" dist/splunk-otel-java-metadata.yaml
+  mv agent/build/spdx/splunk-otel-javaagent.spdx.json dist/
 
   echo ">>> Building the cloudfoundry buildpack ..."
   ./deployments/cloudfoundry/buildpack/build.sh

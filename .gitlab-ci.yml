@@ -59,6 +59,9 @@ oss-scan:
 snapshot:
   extends: .gradle-job
   stage: release
+  artifacts:
+    paths:
+      - agent/build/spdx/*.spdx.json
   rules:
     - if: '$CI_COMMIT_REF_NAME == "main"'
   script:

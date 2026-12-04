@@ -1,12 +1,18 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import com.github.jk1.license.filter.LicenseBundleNormalizer
 import com.github.jk1.license.render.InventoryMarkdownReportRenderer
+import org.gradle.api.artifacts.ModuleVersionIdentifier
+import org.spdx.sbom.gradle.SpdxSbomTask
+import org.spdx.sbom.gradle.extensions.DefaultSpdxSbomTaskExtension
+import java.net.URI
+import java.util.UUID
 
 plugins {
   id("maven-publish")
   id("signing")
   id("splunk.shadow-conventions")
   id("com.github.jk1.dependency-license-report")
+  id("org.spdx.sbom")
 }
 
 base.archivesName.set("splunk-otel-javaagent")
@@ -51,6 +57,38 @@ dependencies {
 }
 
 val javaagentDependencies = dependencies
+
+spdxSbom {
+  targets {
+    create("splunk-otel-javaagent") {
+      configurations.set(listOf(bootstrapLibs.name, javaagentLibs.name, upstreamAgent.name))
+      scm {
+        uri.set("https://github.com/signalfx/splunk-otel-java")
+        revision.set(
+          providers.environmentVariable("CI_COMMIT_SHA")
+            .orElse(providers.environmentVariable("GITHUB_SHA"))
+            .orElse(providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText.map { it.trim() })
+        )
+      }
+      document {
+        name.set("splunk-otel-javaagent")
+        packageSupplier.set("Organization: Splunk Inc.")
+        namespace.set("https://github.com/signalfx/splunk-otel-java/spdx/" + UUID.randomUUID())
+      }
+    }
+  }
+}
+
+val agentSbom = tasks.named<SpdxSbomTask>("spdxSbomForSplunk-otel-javaagent") {
+  taskExtension.set(object : DefaultSpdxSbomTaskExtension() {
+    // Describe public artifacts even when CI resolves them through a repository mirror.
+    override fun mapRepoUri(original: URI?, moduleId: ModuleVersionIdentifier): URI = URI.create(if (moduleId.version.endsWith("-SNAPSHOT")) {
+      "https://central.sonatype.com/repository/maven-snapshots/"
+    } else {
+      "https://repo.maven.apache.org/maven2/"
+    })
+  })
+}
 
 // collect all instrumentation sub projects
 project(":instrumentation").subprojects {
@@ -181,6 +219,11 @@ tasks {
         artifact(mainShadowJar)
         artifact(t.named("sourcesJar"))
         artifact(t.named("javadocJar"))
+        artifact(agentSbom.flatMap { it.outputFile }) {
+          classifier = "spdx"
+          extension = "json"
+          builtBy(agentSbom)
+        }
 
         pom {
           name.set("Splunk Distribution of OpenTelemetry Java")

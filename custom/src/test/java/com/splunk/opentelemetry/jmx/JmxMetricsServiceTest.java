@@ -185,6 +185,23 @@ class JmxMetricsServiceTest {
     awaitMetric("test.metric.valid");
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "metrics: {included: [test.jmx.builtin.metric]}\nrules: {}",
+        "metrics: {included: [test.jmx.builtin.metric]}\nrules: invalid"
+      })
+  void startsWithBundledMetricsWhenInlineRulesNodeIsMalformed(String yaml) throws Exception {
+    var server = ManagementFactory.getPlatformMBeanServer();
+    var name = new ObjectName("splunk.test:type=BuiltIn");
+    server.registerMBean(new StandardMBean(() -> 7, CallMonitorMBean.class), name);
+    autoCleanup.deferCleanup(() -> server.unregisterMBean(name));
+
+    newService().start(config(yaml));
+
+    awaitMetric("test.jmx.builtin.metric");
+  }
+
   @Test
   void loadsExternalAndInlineRulesWhileSkippingBadFiles() throws Exception {
     Path missing = tempDir.resolve("missing.yaml");
@@ -235,11 +252,11 @@ class JmxMetricsServiceTest {
     JmxMetricsService service = newService();
 
     service.start(empty());
-    awaitMetric("test.jmx.builtin.stable");
+    awaitMetric("test.jmx.builtin.metric");
     // JVM rules are excluded and experimental metrics are not collected by default.
     assertThat(jmxMetrics())
         .extracting(MetricData::getName)
-        .containsExactly("test.jmx.builtin.stable");
+        .containsExactly("test.jmx.builtin.metric");
 
     service.close();
     service.start(
@@ -254,7 +271,7 @@ class JmxMetricsServiceTest {
         .untilAsserted(() ->
             assertThat(jmxMetrics())
                 .extracting(MetricData::getName)
-                .containsExactlyInAnyOrder("test.jmx.builtin.stable", "tomcat.request.count"));
+                .containsExactlyInAnyOrder("test.jmx.builtin.metric", "tomcat.request.count"));
 
     service.close();
     service.start(
@@ -265,7 +282,7 @@ class JmxMetricsServiceTest {
                 included: [tomcat.*]
               excluded: [tomcat.*]
             """));
-    awaitMetric("test.jmx.builtin.stable");
+    awaitMetric("test.jmx.builtin.metric");
   }
 
   private JmxMetricsService newService() {

@@ -51,14 +51,15 @@ final class JmxMetricsService implements AutoCloseable {
   }
 
   /**
-   * Parses inline rules and starts local collection through the supplied SDK's metric readers.
+   * Starts local collection through the supplied SDK's metric readers. Invalid inline rules are
+   * logged and skipped.
    *
    * <p>Repeated calls while running leave the current collection unchanged. Close this service
    * before starting it with different rules. The caller owns its lifecycle, including shutdown.
    *
    * @param jmxConfig the {@code instrumentation/development.java.jmx} node containing upstream JMX
    *     settings and optional inline {@code rules}
-   * @throws IllegalArgumentException if the rules or settings are invalid
+   * @throws IllegalArgumentException if a collection setting such as the discovery delay is invalid
    */
   void start(DeclarativeConfigProperties jmxConfig) {
     if (jmxCollector != null) {
@@ -144,7 +145,7 @@ final class JmxMetricsService implements AutoCloseable {
       DeclarativeConfigProperties config, JmxTelemetryBuilder jmx, boolean continueOnError) {
     List<DeclarativeConfigProperties> ruleList = config.getStructuredList("rules");
     if (ruleList == null) {
-      validateRulesNode(config);
+      validateRulesNode(config, continueOnError);
       return;
     }
 
@@ -152,20 +153,17 @@ final class JmxMetricsService implements AutoCloseable {
       try {
         Internal.addRule(jmx, DeclarativeConfigProperties.toMap(rule));
       } catch (RuntimeException e) {
-        if (continueOnError) {
-          logger.log(SEVERE, "Error while processing an inline JMX rule", e);
-        } else {
-          throw new IllegalArgumentException("Invalid inline JMX rule", e);
-        }
+        logOrThrow(continueOnError, "Invalid inline JMX rule", e);
       }
     }
   }
 
-  private static void validateRulesNode(DeclarativeConfigProperties config) {
+  private static void validateRulesNode(
+      DeclarativeConfigProperties config, boolean continueOnError) {
     if (config.getPropertyKeys().contains("rules")) {
       Object rules = DeclarativeConfigProperties.toMap(config).get("rules");
       if (rules != null && !emptyList().equals(rules)) {
-        throw new IllegalArgumentException("JMX rules must be a list of mappings");
+        logOrThrow(continueOnError, "JMX rules must be a list of mappings", null);
       }
     }
   }
@@ -176,6 +174,14 @@ final class JmxMetricsService implements AutoCloseable {
     } catch (RuntimeException e) {
       // for now only log JMX metric configuration errors as they do not prevent agent startup
       logger.log(SEVERE, "Error while loading JMX configuration from " + path, e);
+    }
+  }
+
+  private static void logOrThrow(boolean continueOnError, String message, Exception e) {
+    if (continueOnError) {
+      logger.log(SEVERE, message, e);
+    } else {
+      throw new IllegalArgumentException(message, e);
     }
   }
 }

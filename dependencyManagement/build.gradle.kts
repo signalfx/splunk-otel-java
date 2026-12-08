@@ -54,7 +54,7 @@ dependencies {
 
     api("io.opentelemetry.contrib:opentelemetry-resource-providers:$otelContribAlphaVersion")
     api("io.opentelemetry.contrib:opentelemetry-opamp-client:${otelContribAlphaVersion}")
-    api("io.opentelemetry.proto:opentelemetry-proto:1.11.1-alpha")
+    api("io.opentelemetry.proto:opentelemetry-proto:1.12.0-alpha")
 
     api("org.apache.commons:commons-jexl3:3.7.1")
     api("org.snakeyaml:snakeyaml-engine:2.10")

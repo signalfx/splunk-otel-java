@@ -11,7 +11,7 @@ val otelContribAlphaVersion = "1.62.1-alpha"
 val autoValueVersion = "1.11.1"
 val dockerJavaVersion = "3.7.1"
 val mockitoVersion = "5.25.0"
-val protobufVersion = "4.36.2"
+val protobufVersion = "4.37.0"
 val slf4jVersion = "2.0.20"
 
 // instrumentation version is used to compute Implementation-Version manifest attribute

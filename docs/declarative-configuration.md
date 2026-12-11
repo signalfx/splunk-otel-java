@@ -45,4 +45,4 @@ distribution:
         stack_depth: 2048           # SPLUNK_SNAPSHOT_PROFILER_MAX_STACK_DEPTH  (default: 1024)
 ```
 Parsing content of `.distribution` node is relaxed. Any additional node can be put under it and parser
-do not report any error, as long as YAML is well-formed.
+does not report any errors, as long as YAML is well-formed.

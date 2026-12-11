@@ -6,12 +6,12 @@ val otelVersion = "1.68.0"
 val otelAlphaVersion = otelVersion.replaceFirst("(-SNAPSHOT)?$".toRegex(), "-alpha$1")
 val otelInstrumentationVersion = "3.0.0-SNAPSHOT"
 val otelInstrumentationAlphaVersion =  otelInstrumentationVersion.replaceFirst("(-SNAPSHOT)?$".toRegex(), "-alpha$1")
-val otelContribAlphaVersion = "1.61.0-alpha"
+val otelContribAlphaVersion = "1.62.0-alpha"
 
 val autoValueVersion = "1.11.1"
 val dockerJavaVersion = "3.7.1"
-val mockitoVersion = "5.24.0"
-val protobufVersion = "4.36.2"
+val mockitoVersion = "5.25.0"
+val protobufVersion = "4.37.0"
 val slf4jVersion = "2.0.20"
 
 // instrumentation version is used to compute Implementation-Version manifest attribute
@@ -31,7 +31,7 @@ dependencies {
   api(enforcedPlatform("com.fasterxml.jackson:jackson-bom:2.23.0"))
   api(enforcedPlatform("com.google.protobuf:protobuf-bom:$protobufVersion"))
   api(enforcedPlatform("com.squareup.okhttp3:okhttp-bom:5.5.1"))
-  api(enforcedPlatform("io.grpc:grpc-bom:1.85.1"))
+  api(enforcedPlatform("io.grpc:grpc-bom:1.86.0"))
   api(enforcedPlatform("io.opentelemetry:opentelemetry-bom-alpha:$otelAlphaVersion"))
   api(enforcedPlatform("io.opentelemetry.instrumentation:opentelemetry-instrumentation-bom-alpha:$otelInstrumentationAlphaVersion"))
   api(enforcedPlatform("org.testcontainers:testcontainers-bom:2.0.5"))
@@ -39,7 +39,7 @@ dependencies {
   constraints {
     api("com.google.auto.service:auto-service:1.1.1")
     api("org.assertj:assertj-core:3.27.7")
-    api("org.awaitility:awaitility:4.3.0")
+    api("org.awaitility:awaitility:4.4.0")
 
     api("com.github.docker-java:docker-java-core:$dockerJavaVersion")
     api("com.github.docker-java:docker-java-transport-httpclient5:$dockerJavaVersion")
@@ -54,7 +54,7 @@ dependencies {
 
     api("io.opentelemetry.contrib:opentelemetry-resource-providers:$otelContribAlphaVersion")
     api("io.opentelemetry.contrib:opentelemetry-opamp-client:${otelContribAlphaVersion}")
-    api("io.opentelemetry.proto:opentelemetry-proto:1.11.1-alpha")
+    api("io.opentelemetry.proto:opentelemetry-proto:1.12.0-alpha")
 
     api("org.apache.commons:commons-jexl3:3.7.1")
     api("org.snakeyaml:snakeyaml-engine:2.10")

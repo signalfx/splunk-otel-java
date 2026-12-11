@@ -2,13 +2,13 @@ pluginManagement {
   plugins {
     id("com.bmuschko.docker-remote-api") version "10.0.0"
     id("io.github.gradle-nexus.publish-plugin") version "2.0.0"
-    id("com.github.jk1.dependency-license-report") version "3.1.5"
+    id("com.github.jk1.dependency-license-report") version "3.1.6"
     id("com.gradleup.shadow") version "9.6.1"
   }
 }
 
 plugins {
-  id("com.gradle.develocity") version "4.6.1"
+  id("com.gradle.develocity") version "4.6.2"
 }
 
 val artifactoryUrl: String? = System.getenv("MAVEN_REPOSITORY_URL")

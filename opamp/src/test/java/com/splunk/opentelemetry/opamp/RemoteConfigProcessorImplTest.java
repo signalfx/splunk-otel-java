@@ -17,6 +17,7 @@
 package com.splunk.opentelemetry.opamp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -48,6 +49,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -467,9 +469,11 @@ class RemoteConfigProcessorImplTest {
 
     long intervalMillis = 60000;
     long firstReceiptNanos = TimeUnit.SECONDS.toNanos(1);
-    long expiryNanos = firstReceiptNanos + TimeUnit.MILLISECONDS.toNanos(intervalMillis);
+    long endOfThrottlingPeriodNanos =
+        firstReceiptNanos + TimeUnit.MILLISECONDS.toNanos(intervalMillis);
     Clock clock = mock(Clock.class);
-    when(clock.nanoTime()).thenReturn(firstReceiptNanos, expiryNanos - 1, expiryNanos);
+    when(clock.nanoTime())
+        .thenReturn(firstReceiptNanos, endOfThrottlingPeriodNanos - 1, endOfThrottlingPeriodNanos);
     RemoteConfigProcessorImpl processor =
         new RemoteConfigProcessorImpl(
             profilingSupervisor,
@@ -497,6 +501,114 @@ class RemoteConfigProcessorImplTest {
     RemoteConfigStatus retriedStatus = statuses.get(4);
     assertThat(retriedStatus.last_remote_config_hash).isEqualTo(updatedConfigHash);
     assertThat(retriedStatus.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED);
+  }
+
+  @Test
+  void shouldKeepOriginalThrottleWindowWhenRemoteConfigIsResent() {
+    // given
+    String initialConfigYaml =
+        """
+        distribution:
+          splunk:
+            profiling:
+              callgraphs: {}
+        """;
+    String updatedConfigYaml =
+        """
+        distribution:
+          splunk:
+            profiling: {}
+        """;
+    AgentRemoteConfig initialConfig =
+        createRemoteConfig(ByteString.encodeUtf8("initial"), initialConfigYaml);
+    ByteString updatedConfigHash = ByteString.encodeUtf8("updated");
+    AgentRemoteConfig updatedConfig = createRemoteConfig(updatedConfigHash, updatedConfigYaml);
+
+    long intervalMillis = 60000;
+    long intervalNanos = TimeUnit.MILLISECONDS.toNanos(intervalMillis);
+    long firstReceiptNanos = TimeUnit.SECONDS.toNanos(1);
+    long resendNanos = firstReceiptNanos + intervalNanos / 2;
+    long endOfThrottlingPeriodNanos = firstReceiptNanos + intervalNanos;
+    long justBeforeEndOfThrottlingPeriodNanos = endOfThrottlingPeriodNanos - TimeUnit.MILLISECONDS.toNanos(1);
+    Clock clock = mock(Clock.class);
+    when(clock.nanoTime())
+        .thenReturn(firstReceiptNanos, resendNanos, justBeforeEndOfThrottlingPeriodNanos, endOfThrottlingPeriodNanos);
+    RemoteConfigProcessorImpl processor =
+        new RemoteConfigProcessorImpl(
+            profilingSupervisor,
+            snapshotProfilingSupervisor,
+            effectiveConfigReporter,
+            intervalMillis,
+            clock);
+
+    // when
+    processor.applyConfig(initialConfig, opampClient);
+    processor.applyConfig(initialConfig, opampClient);
+    processor.applyConfig(updatedConfig, opampClient);
+    processor.applyConfig(updatedConfig, opampClient);
+
+    // then
+    InOrder statusReports = inOrder(opampClient);
+    statusReports
+        .verify(opampClient)
+        .setRemoteConfigStatus(
+            new RemoteConfigStatus.Builder()
+                .last_remote_config_hash(updatedConfigHash)
+                .status(RemoteConfigStatuses.RemoteConfigStatuses_FAILED)
+                .error_message("THROTTLED")
+                .build());
+    statusReports
+        .verify(opampClient)
+        .setRemoteConfigStatus(
+            new RemoteConfigStatus.Builder()
+                .last_remote_config_hash(updatedConfigHash)
+                .status(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED)
+                .build());
+  }
+
+  @Test
+  void shouldThrottleUpdateAfterFirstRemoteConfigFailsToParse() {
+    // given
+    String invalidConfigYaml =
+        """
+        distribution:
+          splunk:
+            profiling: [
+        """;
+    String validConfigYaml =
+        """
+        distribution:
+          splunk:
+            profiling:
+              callgraphs: {}
+        """;
+    AgentRemoteConfig invalidConfig =
+        createRemoteConfig(ByteString.encodeUtf8("invalid"), invalidConfigYaml);
+    ByteString validConfigHash = ByteString.encodeUtf8("valid");
+    AgentRemoteConfig validConfig = createRemoteConfig(validConfigHash, validConfigYaml);
+
+    Clock clock = mock(Clock.class);
+    when(clock.nanoTime()).thenReturn(TimeUnit.SECONDS.toNanos(1), TimeUnit.SECONDS.toNanos(2));
+    RemoteConfigProcessorImpl processor =
+        new RemoteConfigProcessorImpl(
+            profilingSupervisor,
+            snapshotProfilingSupervisor,
+            effectiveConfigReporter,
+            60000,
+            clock);
+
+    // when
+    processor.applyConfig(invalidConfig, opampClient);
+    processor.applyConfig(validConfig, opampClient);
+
+    // then
+    verify(opampClient)
+        .setRemoteConfigStatus(
+            new RemoteConfigStatus.Builder()
+                .last_remote_config_hash(validConfigHash)
+                .status(RemoteConfigStatuses.RemoteConfigStatuses_FAILED)
+                .error_message("THROTTLED")
+                .build());
   }
 
   @Test

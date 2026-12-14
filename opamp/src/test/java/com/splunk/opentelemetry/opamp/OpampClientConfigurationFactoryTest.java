@@ -18,12 +18,14 @@ package com.splunk.opentelemetry.opamp;
 
 import static io.opentelemetry.opamp.client.internal.request.service.HttpRequestService.DEFAULT_DELAY_BETWEEN_REQUESTS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import com.splunk.opentelemetry.testing.declarativeconfig.DeclarativeConfigTestUtil;
 import io.opentelemetry.instrumentation.testing.internal.AutoCleanupExtension;
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -47,7 +49,8 @@ class OpampClientConfigurationFactoryTest {
                 "splunk.opamp.enabled", "true",
                 "splunk.opamp.endpoint", "https://opamp.example.com",
                 "splunk.opamp.polling.interval", "3210",
-                "splunk.opamp.remote.config", "true"));
+                "splunk.opamp.remote.config", "true",
+                "splunk.opamp.remote.config.update.throttling.interval", "12345"));
 
     // when
     OpampClientConfiguration configuration =
@@ -58,6 +61,8 @@ class OpampClientConfigurationFactoryTest {
     assertThat(configuration.getEndpoint()).isEqualTo("https://opamp.example.com");
     assertThat(configuration.getPollingInterval()).isEqualTo(3210);
     assertThat(configuration.isRemoteConfigurationEnabled()).isTrue();
+    assertThat(configuration.getRemoteConfigurationThrottlingInterval())
+        .isEqualTo(Duration.ofMillis(12_345));
   }
 
   @Test
@@ -99,6 +104,7 @@ class OpampClientConfigurationFactoryTest {
               endpoint: http://some.opamp-host.com:3420/v1/opamp
               features:
                 remote_config:
+                  update_throttling_interval: 0
         """;
     AutoConfiguredOpenTelemetrySdk sdk =
         DeclarativeConfigTestUtil.createAutoConfiguredSdk(yaml, tempDir, autoCleanup);
@@ -109,6 +115,7 @@ class OpampClientConfigurationFactoryTest {
 
     // then
     assertThat(configuration.isRemoteConfigurationEnabled()).isTrue();
+    assertThat(configuration.getRemoteConfigurationThrottlingInterval()).isEqualTo(Duration.ZERO);
   }
 
   @Test
@@ -126,6 +133,18 @@ class OpampClientConfigurationFactoryTest {
     assertThat(configuration.getPollingInterval())
         .isEqualTo(DEFAULT_DELAY_BETWEEN_REQUESTS.getNextDelay().toMillis());
     assertThat(configuration.isRemoteConfigurationEnabled()).isFalse();
+    assertThat(configuration.getRemoteConfigurationThrottlingInterval())
+        .isEqualTo(Duration.ofMinutes(1));
+  }
+
+  @Test
+  void shouldRejectNegativeRemoteConfigurationThrottlingInterval() {
+    AutoConfiguredOpenTelemetrySdk sdk =
+        createSdk(Map.of("splunk.opamp.remote.config.update.throttling.interval", "-1"));
+
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> OpampClientConfigurationFactory.createConfiguration(sdk))
+        .withMessageContaining("throttling interval must be non-negative");
   }
 
   private static AutoConfiguredOpenTelemetrySdk createSdk(Map<String, String> properties) {

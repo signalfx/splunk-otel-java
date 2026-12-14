@@ -16,6 +16,7 @@
 
 package com.splunk.opentelemetry.opamp;
 
+import static com.splunk.opentelemetry.opamp.OpampClientConfiguration.DEFAULT_REMOTE_CONFIGURATION_THROTTLING_INTERVAL;
 import static io.opentelemetry.api.incubator.config.DeclarativeConfigProperties.empty;
 
 import com.google.common.annotations.VisibleForTesting;
@@ -30,6 +31,8 @@ import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
 import io.opentelemetry.opamp.client.OpampClient;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.DeclarativeConfiguration;
 import java.io.ByteArrayInputStream;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import java.util.logging.Level;
@@ -50,14 +53,32 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
   private final ProfilingSupervisor profilingSupervisor;
   private final SnapshotProfilingSupervisor snapshotProfilingSupervisor;
   private final EffectiveConfigReporter effectiveConfigReporter;
+  private final Duration remoteConfigurationThrottlingInterval;
+
+  private ByteString lastRemoteConfigHash;
+  private Instant lastRemoteConfigTime;
 
   public RemoteConfigProcessorImpl(
       ProfilingSupervisor profilingSupervisor,
       SnapshotProfilingSupervisor snapshotProfilingSupervisor,
       EffectiveConfigReporter effectiveConfigReporter) {
+    this(
+        profilingSupervisor,
+        snapshotProfilingSupervisor,
+        effectiveConfigReporter,
+        DEFAULT_REMOTE_CONFIGURATION_THROTTLING_INTERVAL);
+  }
+
+  RemoteConfigProcessorImpl(
+      ProfilingSupervisor profilingSupervisor,
+      SnapshotProfilingSupervisor snapshotProfilingSupervisor,
+      EffectiveConfigReporter effectiveConfigReporter,
+      Duration remoteConfigurationThrottlingInterval) {
     this.profilingSupervisor = Objects.requireNonNull(profilingSupervisor);
     this.snapshotProfilingSupervisor = Objects.requireNonNull(snapshotProfilingSupervisor);
     this.effectiveConfigReporter = Objects.requireNonNull(effectiveConfigReporter);
+    this.remoteConfigurationThrottlingInterval =
+        Objects.requireNonNull(remoteConfigurationThrottlingInterval);
   }
 
   public void applyConfig(AgentRemoteConfig remoteConfig, OpampClient opampClient) {
@@ -73,6 +94,19 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
               + configMap.keySet());
       return;
     }
+
+    if (remoteConfig.config_hash.equals(lastRemoteConfigHash)) {
+      // Just in case, confirm once again that remote config has been applied.
+      reportRemoteConfigStatus(
+          remoteConfig.config_hash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
+      return;
+    }
+
+    if (shouldThrottleRemoteConfig()) {
+      reportRemoteConfigFailure(remoteConfig.config_hash, "THROTTLED", opampClient);
+      return;
+    }
+    lastRemoteConfigTime = Instant.now();
 
     try {
       reportRemoteConfigStatus(
@@ -94,8 +128,9 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
       }
 
       // Confirm to the OpAMP Server that remote config has been applied.
+      lastRemoteConfigHash = remoteConfig.config_hash;
       reportRemoteConfigStatus(
-          remoteConfig.config_hash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
+          lastRemoteConfigHash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
 
     } catch (Exception e) {
       logger.log(Level.WARNING, "Remote configuration not applied due to exception.", e);
@@ -105,6 +140,15 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
 
     // Report the current state; supervisors report again when asynchronous commands complete.
     effectiveConfigReporter.reportEffectiveConfigIfChanged();
+  }
+
+  private boolean shouldThrottleRemoteConfig() {
+    if (lastRemoteConfigTime == null || remoteConfigurationThrottlingInterval.isZero()) {
+      return false;
+    }
+    return Duration.between(lastRemoteConfigTime, Instant.now())
+            .compareTo(remoteConfigurationThrottlingInterval)
+        < 0;
   }
 
   private void applyAlwaysOnProfilingConfiguration(

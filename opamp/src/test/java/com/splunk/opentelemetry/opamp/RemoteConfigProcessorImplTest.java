@@ -393,6 +393,28 @@ class RemoteConfigProcessorImplTest {
     }
   }
 
+  @Test
+  void shouldApplyConsecutiveUpdatesWhenThrottlingIsDisabled() {
+    RemoteConfigProcessorImpl processor =
+        new RemoteConfigProcessorImpl(
+            profilingSupervisor,
+            snapshotProfilingSupervisor,
+            effectiveConfigReporter,
+            Duration.ZERO);
+    ByteString firstHash = ByteString.encodeUtf8("first");
+    ByteString secondHash = ByteString.encodeUtf8("second");
+
+    processor.applyConfig(createRemoteConfig(firstHash, "first-config:"), opampClient);
+    processor.applyConfig(createRemoteConfig(secondHash, "second-config:"), opampClient);
+
+    ArgumentCaptor<RemoteConfigStatus> statusCaptor =
+        ArgumentCaptor.forClass(RemoteConfigStatus.class);
+    verify(opampClient, times(4)).setRemoteConfigStatus(statusCaptor.capture());
+    RemoteConfigStatus status = statusCaptor.getValue();
+    assertThat(status.last_remote_config_hash).isEqualTo(secondHash);
+    assertThat(status.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED);
+  }
+
   private RemoteConfigStatus getInitialReportedRemoteConfigStatus() {
     return getReportedRemoteConfigStatuses().get(0);
   }

@@ -40,6 +40,7 @@ dependencies {
     api("com.google.auto.service:auto-service:1.1.1")
     api("org.assertj:assertj-core:3.27.7")
     api("org.awaitility:awaitility:4.4.0")
+    api("org.jetbrains.kotlin:kotlin-stdlib:2.5.0")
 
     api("com.github.docker-java:docker-java-core:$dockerJavaVersion")
     api("com.github.docker-java:docker-java-transport-httpclient5:$dockerJavaVersion")

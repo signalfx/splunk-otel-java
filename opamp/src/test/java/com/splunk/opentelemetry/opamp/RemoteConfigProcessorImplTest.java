@@ -17,11 +17,13 @@
 package com.splunk.opentelemetry.opamp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 import com.splunk.opentelemetry.opamp.effectiveconfig.EffectiveConfigReporter;
 import com.splunk.opentelemetry.profiler.ProfilerConfiguration;
@@ -29,9 +31,11 @@ import com.splunk.opentelemetry.profiler.ProfilingSupervisor;
 import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingConfiguration;
 import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingSupervisor;
 import io.opentelemetry.opamp.client.OpampClient;
+import io.opentelemetry.sdk.common.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import okio.ByteString;
 import opamp.proto.AgentConfigFile;
 import opamp.proto.AgentConfigMap;
@@ -438,13 +442,68 @@ class RemoteConfigProcessorImplTest {
   }
 
   @Test
-  void shouldApplyConsecutiveUpdatesWhenThrottlingIsDisabled() {
+  void shouldApplyThrottledUpdateAtTheEndOfTheOriginalInterval() {
+    // given
+    String initialConfigYaml =
+        """
+        distribution:
+          splunk:
+            profiling:
+              callgraphs:
+                sampling_interval: 10
+        """;
+    String updatedConfigYaml =
+        """
+        distribution:
+          splunk:
+            profiling:
+              callgraphs:
+                sampling_interval: 20
+        """;
+    ByteString updatedConfigHash = ByteString.encodeUtf8("updated");
+    AgentRemoteConfig initialConfig =
+        createRemoteConfig(ByteString.encodeUtf8("initial"), initialConfigYaml);
+    AgentRemoteConfig updatedConfig = createRemoteConfig(updatedConfigHash, updatedConfigYaml);
+
+    long intervalMillis = 60000;
+    long firstReceiptNanos = TimeUnit.SECONDS.toNanos(1);
+    long expiryNanos = firstReceiptNanos + TimeUnit.MILLISECONDS.toNanos(intervalMillis);
+    Clock clock = mock(Clock.class);
+    when(clock.nanoTime()).thenReturn(firstReceiptNanos, expiryNanos - 1, expiryNanos);
     RemoteConfigProcessorImpl processor =
         new RemoteConfigProcessorImpl(
             profilingSupervisor,
             snapshotProfilingSupervisor,
             effectiveConfigReporter,
-            Duration.ZERO);
+            intervalMillis,
+            clock);
+
+    // when
+    processor.applyConfig(initialConfig, opampClient);
+    processor.applyConfig(updatedConfig, opampClient);
+    processor.applyConfig(updatedConfig, opampClient);
+
+    // then
+    ArgumentCaptor<RemoteConfigStatus> statusCaptor =
+        ArgumentCaptor.forClass(RemoteConfigStatus.class);
+    verify(opampClient, times(5)).setRemoteConfigStatus(statusCaptor.capture());
+    List<RemoteConfigStatus> statuses = statusCaptor.getAllValues();
+
+    RemoteConfigStatus throttledStatus = statuses.get(2);
+    assertThat(throttledStatus.last_remote_config_hash).isEqualTo(updatedConfigHash);
+    assertThat(throttledStatus.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_FAILED);
+    assertThat(throttledStatus.error_message).isEqualTo("THROTTLED");
+
+    RemoteConfigStatus retriedStatus = statuses.get(4);
+    assertThat(retriedStatus.last_remote_config_hash).isEqualTo(updatedConfigHash);
+    assertThat(retriedStatus.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED);
+  }
+
+  @Test
+  void shouldApplyConsecutiveUpdatesWhenThrottlingIsDisabled() {
+    RemoteConfigProcessorImpl processor =
+        new RemoteConfigProcessorImpl(
+            profilingSupervisor, snapshotProfilingSupervisor, effectiveConfigReporter, 0);
     ByteString firstHash = ByteString.encodeUtf8("first");
     ByteString secondHash = ByteString.encodeUtf8("second");
 

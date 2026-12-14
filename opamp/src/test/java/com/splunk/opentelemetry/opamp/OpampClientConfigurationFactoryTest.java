@@ -25,7 +25,6 @@ import io.opentelemetry.instrumentation.testing.internal.AutoCleanupExtension;
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -61,8 +60,7 @@ class OpampClientConfigurationFactoryTest {
     assertThat(configuration.getEndpoint()).isEqualTo("https://opamp.example.com");
     assertThat(configuration.getPollingInterval()).isEqualTo(3210);
     assertThat(configuration.isRemoteConfigurationEnabled()).isTrue();
-    assertThat(configuration.getRemoteConfigurationThrottlingInterval())
-        .isEqualTo(Duration.ofMillis(12_345));
+    assertThat(configuration.getRemoteConfigurationThrottlingInterval()).isEqualTo(12345);
   }
 
   @Test
@@ -115,7 +113,7 @@ class OpampClientConfigurationFactoryTest {
 
     // then
     assertThat(configuration.isRemoteConfigurationEnabled()).isTrue();
-    assertThat(configuration.getRemoteConfigurationThrottlingInterval()).isEqualTo(Duration.ZERO);
+    assertThat(configuration.getRemoteConfigurationThrottlingInterval()).isZero();
   }
 
   @Test
@@ -133,8 +131,7 @@ class OpampClientConfigurationFactoryTest {
     assertThat(configuration.getPollingInterval())
         .isEqualTo(DEFAULT_DELAY_BETWEEN_REQUESTS.getNextDelay().toMillis());
     assertThat(configuration.isRemoteConfigurationEnabled()).isFalse();
-    assertThat(configuration.getRemoteConfigurationThrottlingInterval())
-        .isEqualTo(Duration.ofMinutes(1));
+    assertThat(configuration.getRemoteConfigurationThrottlingInterval()).isEqualTo(60000);
   }
 
   @Test

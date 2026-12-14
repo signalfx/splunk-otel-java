@@ -33,6 +33,7 @@ import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingConfiguration
 import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingSupervisor;
 import io.opentelemetry.opamp.client.OpampClient;
 import io.opentelemetry.sdk.common.Clock;
+import io.opentelemetry.sdk.testing.time.TestClock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +56,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 class RemoteConfigProcessorImplTest {
+  private static final String INVALID_REMOTE_CONFIG_YAML =
+      """
+      distribution:
+        splunk:
+          profiling: [
+      """;
+
   @Mock ProfilingSupervisor profilingSupervisor;
   @Mock SnapshotProfilingSupervisor snapshotProfilingSupervisor;
   @Mock EffectiveConfigReporter effectiveConfigReporter;
@@ -123,15 +131,8 @@ class RemoteConfigProcessorImplTest {
   @Test
   void shouldReportErrorWhenRemoteConfigProcessingFailed() {
     // given
-    String remoteConfigYaml =
-        """
-            distribution:
-              splunk:
-                profiling:
-            INVALID YAML HERE
-        """;
     ByteString configHash = ByteString.encodeUtf8("test-config-hash");
-    AgentRemoteConfig remoteConfig = createRemoteConfig(configHash, remoteConfigYaml);
+    AgentRemoteConfig remoteConfig = createRemoteConfig(configHash, INVALID_REMOTE_CONFIG_YAML);
 
     // when
     handler.applyConfig(remoteConfig, opampClient);
@@ -444,66 +445,6 @@ class RemoteConfigProcessorImplTest {
   }
 
   @Test
-  void shouldApplyThrottledUpdateAtTheEndOfTheOriginalInterval() {
-    // given
-    String initialConfigYaml =
-        """
-        distribution:
-          splunk:
-            profiling:
-              callgraphs:
-                sampling_interval: 10
-        """;
-    String updatedConfigYaml =
-        """
-        distribution:
-          splunk:
-            profiling:
-              callgraphs:
-                sampling_interval: 20
-        """;
-    ByteString updatedConfigHash = ByteString.encodeUtf8("updated");
-    AgentRemoteConfig initialConfig =
-        createRemoteConfig(ByteString.encodeUtf8("initial"), initialConfigYaml);
-    AgentRemoteConfig updatedConfig = createRemoteConfig(updatedConfigHash, updatedConfigYaml);
-
-    long intervalMillis = 60000;
-    long firstReceiptNanos = TimeUnit.SECONDS.toNanos(1);
-    long endOfThrottlingPeriodNanos =
-        firstReceiptNanos + TimeUnit.MILLISECONDS.toNanos(intervalMillis);
-    Clock clock = mock(Clock.class);
-    when(clock.nanoTime())
-        .thenReturn(firstReceiptNanos, endOfThrottlingPeriodNanos - 1, endOfThrottlingPeriodNanos);
-    RemoteConfigProcessorImpl processor =
-        new RemoteConfigProcessorImpl(
-            profilingSupervisor,
-            snapshotProfilingSupervisor,
-            effectiveConfigReporter,
-            intervalMillis,
-            clock);
-
-    // when
-    processor.applyConfig(initialConfig, opampClient);
-    processor.applyConfig(updatedConfig, opampClient);
-    processor.applyConfig(updatedConfig, opampClient);
-
-    // then
-    ArgumentCaptor<RemoteConfigStatus> statusCaptor =
-        ArgumentCaptor.forClass(RemoteConfigStatus.class);
-    verify(opampClient, times(5)).setRemoteConfigStatus(statusCaptor.capture());
-    List<RemoteConfigStatus> statuses = statusCaptor.getAllValues();
-
-    RemoteConfigStatus throttledStatus = statuses.get(2);
-    assertThat(throttledStatus.last_remote_config_hash).isEqualTo(updatedConfigHash);
-    assertThat(throttledStatus.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_FAILED);
-    assertThat(throttledStatus.error_message).isEqualTo("THROTTLED");
-
-    RemoteConfigStatus retriedStatus = statuses.get(4);
-    assertThat(retriedStatus.last_remote_config_hash).isEqualTo(updatedConfigHash);
-    assertThat(retriedStatus.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED);
-  }
-
-  @Test
   void shouldKeepOriginalThrottleWindowWhenRemoteConfigIsResent() {
     // given
     String initialConfigYaml =
@@ -525,14 +466,8 @@ class RemoteConfigProcessorImplTest {
     AgentRemoteConfig updatedConfig = createRemoteConfig(updatedConfigHash, updatedConfigYaml);
 
     long intervalMillis = 60000;
-    long intervalNanos = TimeUnit.MILLISECONDS.toNanos(intervalMillis);
-    long firstReceiptNanos = TimeUnit.SECONDS.toNanos(1);
-    long resendNanos = firstReceiptNanos + intervalNanos / 2;
-    long endOfThrottlingPeriodNanos = firstReceiptNanos + intervalNanos;
-    long justBeforeEndOfThrottlingPeriodNanos = endOfThrottlingPeriodNanos - TimeUnit.MILLISECONDS.toNanos(1);
-    Clock clock = mock(Clock.class);
-    when(clock.nanoTime())
-        .thenReturn(firstReceiptNanos, resendNanos, justBeforeEndOfThrottlingPeriodNanos, endOfThrottlingPeriodNanos);
+    long halfIntervalMillis = intervalMillis / 2;
+    TestClock clock = TestClock.create();
     RemoteConfigProcessorImpl processor =
         new RemoteConfigProcessorImpl(
             profilingSupervisor,
@@ -543,8 +478,11 @@ class RemoteConfigProcessorImplTest {
 
     // when
     processor.applyConfig(initialConfig, opampClient);
+    clock.advance(halfIntervalMillis, TimeUnit.MILLISECONDS);
     processor.applyConfig(initialConfig, opampClient);
+    clock.advance(intervalMillis - halfIntervalMillis - 1, TimeUnit.MILLISECONDS);
     processor.applyConfig(updatedConfig, opampClient);
+    clock.advance(1, TimeUnit.MILLISECONDS);
     processor.applyConfig(updatedConfig, opampClient);
 
     // then
@@ -569,12 +507,6 @@ class RemoteConfigProcessorImplTest {
   @Test
   void shouldThrottleUpdateAfterFirstRemoteConfigFailsToParse() {
     // given
-    String invalidConfigYaml =
-        """
-        distribution:
-          splunk:
-            profiling: [
-        """;
     String validConfigYaml =
         """
         distribution:
@@ -583,7 +515,7 @@ class RemoteConfigProcessorImplTest {
               callgraphs: {}
         """;
     AgentRemoteConfig invalidConfig =
-        createRemoteConfig(ByteString.encodeUtf8("invalid"), invalidConfigYaml);
+        createRemoteConfig(ByteString.encodeUtf8("invalid"), INVALID_REMOTE_CONFIG_YAML);
     ByteString validConfigHash = ByteString.encodeUtf8("valid");
     AgentRemoteConfig validConfig = createRemoteConfig(validConfigHash, validConfigYaml);
 

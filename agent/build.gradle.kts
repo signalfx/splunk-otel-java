@@ -46,7 +46,6 @@ dependencies {
   javaagentLibs(project(":custom"))
   javaagentLibs(project(":opamp"))
   javaagentLibs(project(":profiler"))
-  javaagentLibs("org.jetbrains.kotlin:kotlin-stdlib:2.5.0")
 
   upstreamAgent("io.opentelemetry.javaagent:opentelemetry-javaagent")
 }

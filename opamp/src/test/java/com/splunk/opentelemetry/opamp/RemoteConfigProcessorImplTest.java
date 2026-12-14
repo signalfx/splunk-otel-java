@@ -394,6 +394,50 @@ class RemoteConfigProcessorImplTest {
   }
 
   @Test
+  void shouldAcknowledgeUnchangedConfigContentWithDifferentHash() {
+    // given
+    String remoteConfigYaml =
+        """
+        distribution:
+          splunk:
+            profiling:
+              callgraphs:
+                sampling_interval: 10
+        """;
+    String otherConfigYaml =
+        """
+        metadata:
+          environment: test
+        """;
+    ByteString firstHash = ByteString.encodeUtf8("first");
+    ByteString secondHash = ByteString.encodeUtf8("second");
+    AgentConfigFile remoteConfigFile =
+        new AgentConfigFile.Builder().body(ByteString.encodeUtf8(remoteConfigYaml)).build();
+    AgentConfigFile otherConfigFile =
+        new AgentConfigFile.Builder().body(ByteString.encodeUtf8(otherConfigYaml)).build();
+
+    AgentRemoteConfig firstConfig = createRemoteConfig(firstHash, remoteConfigYaml);
+    AgentRemoteConfig secondConfigWithExtraFile =
+        createRemoteConfig(
+            secondHash,
+            Map.of("splunk.remote.config", remoteConfigFile, "other.config", otherConfigFile));
+
+    // when
+    handler.applyConfig(firstConfig, opampClient);
+    handler.applyConfig(secondConfigWithExtraFile, opampClient);
+
+    // then
+    ArgumentCaptor<RemoteConfigStatus> statusCaptor =
+        ArgumentCaptor.forClass(RemoteConfigStatus.class);
+    verify(opampClient, times(3)).setRemoteConfigStatus(statusCaptor.capture());
+    RemoteConfigStatus status = statusCaptor.getValue();
+    assertThat(status.last_remote_config_hash).isEqualTo(secondHash);
+    assertThat(status.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED);
+    assertThat(status.error_message).isEmpty();
+    verify(effectiveConfigReporter).reportEffectiveConfigIfChanged();
+  }
+
+  @Test
   void shouldApplyConsecutiveUpdatesWhenThrottlingIsDisabled() {
     RemoteConfigProcessorImpl processor =
         new RemoteConfigProcessorImpl(

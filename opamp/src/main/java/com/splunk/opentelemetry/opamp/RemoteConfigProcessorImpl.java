@@ -55,7 +55,7 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
   private final EffectiveConfigReporter effectiveConfigReporter;
   private final Duration remoteConfigurationThrottlingInterval;
 
-  private ByteString lastRemoteConfigHash;
+  private ByteString lastAppliedConfigBody;
   private Instant lastRemoteConfigTime;
 
   public RemoteConfigProcessorImpl(
@@ -95,8 +95,7 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
       return;
     }
 
-    if (remoteConfig.config_hash.equals(lastRemoteConfigHash)) {
-      // Just in case, confirm once again that remote config has been applied.
+    if (configFile.body.equals(lastAppliedConfigBody)) {
       reportRemoteConfigStatus(
           remoteConfig.config_hash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
       return;
@@ -128,9 +127,9 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
       }
 
       // Confirm to the OpAMP Server that remote config has been applied.
-      lastRemoteConfigHash = remoteConfig.config_hash;
+      lastAppliedConfigBody = configFile.body;
       reportRemoteConfigStatus(
-          lastRemoteConfigHash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
+          remoteConfig.config_hash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
 
     } catch (Exception e) {
       logger.log(Level.WARNING, "Remote configuration not applied due to exception.", e);

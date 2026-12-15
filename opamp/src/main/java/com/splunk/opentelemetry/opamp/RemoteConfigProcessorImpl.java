@@ -16,7 +16,7 @@
 
 package com.splunk.opentelemetry.opamp;
 
-import static com.splunk.opentelemetry.opamp.OpampClientConfiguration.DEFAULT_REMOTE_CONFIGURATION_THROTTLING_INTERVAL_MILLIS;
+import static com.splunk.opentelemetry.opamp.OpampClientConfiguration.DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS;
 import static io.opentelemetry.api.incubator.config.DeclarativeConfigProperties.empty;
 
 import com.google.common.annotations.VisibleForTesting;
@@ -67,7 +67,7 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
         profilingSupervisor,
         snapshotProfilingSupervisor,
         effectiveConfigReporter,
-        DEFAULT_REMOTE_CONFIGURATION_THROTTLING_INTERVAL_MILLIS);
+        DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS);
   }
 
   RemoteConfigProcessorImpl(
@@ -113,12 +113,15 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
     }
 
     if (configFile.body.equals(lastAppliedConfigBody)) {
+      logger.fine("Received remote configuration was already applied");
       reportRemoteConfigStatus(
           remoteConfig.config_hash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
       return;
     }
 
     if (shouldThrottleRemoteConfig(receiptTimeNanos)) {
+      logger.info(
+          () -> "Received remote configuration " + remoteConfig.config_hash + " was throttled");
       reportRemoteConfigFailure(remoteConfig.config_hash, "THROTTLED", opampClient);
       return;
     }

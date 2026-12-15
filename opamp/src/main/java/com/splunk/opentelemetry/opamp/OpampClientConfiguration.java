@@ -17,14 +17,14 @@
 package com.splunk.opentelemetry.opamp;
 
 public class OpampClientConfiguration {
-  static final long DEFAULT_REMOTE_CONFIGURATION_THROTTLING_INTERVAL_MILLIS = 60000;
+  static final long DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS = 60000;
 
   private boolean enabled;
   private String endpoint;
   private long pollingInterval;
   private boolean remoteConfigurationEnabled;
-  private long remoteConfigurationThrottlingInterval =
-      DEFAULT_REMOTE_CONFIGURATION_THROTTLING_INTERVAL_MILLIS;
+  private long remoteConfigurationThrottleInterval =
+      DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS;
 
   private OpampClientConfiguration() {}
 
@@ -48,9 +48,9 @@ public class OpampClientConfiguration {
     return remoteConfigurationEnabled;
   }
 
-  /** Returns the remote configuration throttling interval in milliseconds. */
-  public long getRemoteConfigurationThrottlingInterval() {
-    return remoteConfigurationThrottlingInterval;
+  /** Returns the remote configuration throttle interval in milliseconds. */
+  public long getRemoteConfigurationThrottleInterval() {
+    return remoteConfigurationThrottleInterval;
   }
 
   @Override
@@ -67,8 +67,8 @@ public class OpampClientConfiguration {
         + '\''
         + ", remoteConfigurationEnabled="
         + remoteConfigurationEnabled
-        + ", remoteConfigurationThrottlingInterval="
-        + remoteConfigurationThrottlingInterval
+        + ", remoteConfigurationThrottleInterval="
+        + remoteConfigurationThrottleInterval
         + '}';
   }
 
@@ -97,12 +97,12 @@ public class OpampClientConfiguration {
       return this;
     }
 
-    public Builder withRemoteConfigurationThrottlingInterval(long intervalMillis) {
+    public Builder withRemoteConfigurationThrottleInterval(long intervalMillis) {
       if (intervalMillis < 0) {
         throw new IllegalArgumentException(
-            "OpAMP remote configuration throttling interval must be non-negative");
+            "OpAMP remote configuration throttle interval must be non-negative");
       }
-      configuredInstance.remoteConfigurationThrottlingInterval = intervalMillis;
+      configuredInstance.remoteConfigurationThrottleInterval = intervalMillis;
       return this;
     }
 

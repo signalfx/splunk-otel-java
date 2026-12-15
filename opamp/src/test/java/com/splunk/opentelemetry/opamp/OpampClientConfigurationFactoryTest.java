@@ -49,7 +49,7 @@ class OpampClientConfigurationFactoryTest {
                 "splunk.opamp.endpoint", "https://opamp.example.com",
                 "splunk.opamp.polling.interval", "3210",
                 "splunk.opamp.remote.config", "true",
-                "splunk.opamp.remote.config.update.throttling.interval", "12345"));
+                "splunk.opamp.remote.config.throttle.interval", "12345"));
 
     // when
     OpampClientConfiguration configuration =
@@ -60,7 +60,7 @@ class OpampClientConfigurationFactoryTest {
     assertThat(configuration.getEndpoint()).isEqualTo("https://opamp.example.com");
     assertThat(configuration.getPollingInterval()).isEqualTo(3210);
     assertThat(configuration.isRemoteConfigurationEnabled()).isTrue();
-    assertThat(configuration.getRemoteConfigurationThrottlingInterval()).isEqualTo(12345);
+    assertThat(configuration.getRemoteConfigurationThrottleInterval()).isEqualTo(12345);
   }
 
   @Test
@@ -102,7 +102,7 @@ class OpampClientConfigurationFactoryTest {
               endpoint: http://some.opamp-host.com:3420/v1/opamp
               features:
                 remote_config:
-                  update_throttling_interval: 0
+                  throttle_interval: 0
         """;
     AutoConfiguredOpenTelemetrySdk sdk =
         DeclarativeConfigTestUtil.createAutoConfiguredSdk(yaml, tempDir, autoCleanup);
@@ -113,7 +113,7 @@ class OpampClientConfigurationFactoryTest {
 
     // then
     assertThat(configuration.isRemoteConfigurationEnabled()).isTrue();
-    assertThat(configuration.getRemoteConfigurationThrottlingInterval()).isZero();
+    assertThat(configuration.getRemoteConfigurationThrottleInterval()).isZero();
   }
 
   @Test
@@ -131,17 +131,17 @@ class OpampClientConfigurationFactoryTest {
     assertThat(configuration.getPollingInterval())
         .isEqualTo(DEFAULT_DELAY_BETWEEN_REQUESTS.getNextDelay().toMillis());
     assertThat(configuration.isRemoteConfigurationEnabled()).isFalse();
-    assertThat(configuration.getRemoteConfigurationThrottlingInterval()).isEqualTo(60000);
+    assertThat(configuration.getRemoteConfigurationThrottleInterval()).isEqualTo(60000);
   }
 
   @Test
-  void shouldRejectNegativeRemoteConfigurationThrottlingInterval() {
+  void shouldRejectNegativeRemoteConfigurationThrottleInterval() {
     AutoConfiguredOpenTelemetrySdk sdk =
-        createSdk(Map.of("splunk.opamp.remote.config.update.throttling.interval", "-1"));
+        createSdk(Map.of("splunk.opamp.remote.config.throttle.interval", "-1"));
 
     assertThatIllegalArgumentException()
         .isThrownBy(() -> OpampClientConfigurationFactory.createConfiguration(sdk))
-        .withMessageContaining("throttling interval must be non-negative");
+        .withMessageContaining("throttle interval must be non-negative");
   }
 
   private static AutoConfiguredOpenTelemetrySdk createSdk(Map<String, String> properties) {

@@ -37,7 +37,7 @@ build:
   extends: .gradle-job
   stage: build
   script:
-    - ./gradlew build -x :smoke-tests:test --scan --no-daemon --stacktrace
+    - ./gradlew :buildSrc:test build :agent:spdxSbom -x :smoke-tests:test --scan --no-daemon --stacktrace
 
 sast-scan:
   stage: verify

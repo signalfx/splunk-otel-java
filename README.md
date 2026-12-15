@@ -91,6 +91,7 @@ for production use.
 ## Software bill of materials
 
 Releases and snapshots of `splunk-otel-javaagent` include an SPDX JSON SBOM (Maven classifier `spdx`).
+It combines Splunk dependencies with the matching upstream agent's bundled dependency inventory.
 It is also attached to GitHub releases. Generate it locally with `./gradlew spdxSbom`; the output is in `agent/build/spdx/`.
 
 ## Upgrades

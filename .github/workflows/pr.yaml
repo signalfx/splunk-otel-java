@@ -41,7 +41,7 @@ jobs:
           cache-read-only: true
 
       - name: Build and test
-        run: ./gradlew build
+        run: ./gradlew :buildSrc:test build :agent:spdxSbom
 
       - name: Build scan
         if: ${{ !cancelled() && hashFiles('build-scan.txt') != '' }}

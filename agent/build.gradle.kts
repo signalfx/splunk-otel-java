@@ -37,6 +37,10 @@ val upstreamAgent = configurations.create("upstreamAgent") {
   isCanBeResolved = true
   isCanBeConsumed = false
 }
+val upstreamSbom = configurations.create("upstreamSbom") {
+  isCanBeResolved = true
+  isCanBeConsumed = false
+}
 
 val licenseReportDependencies = configurations.create("licenseReportDependencies") {
   extendsFrom(bootstrapLibs)
@@ -54,6 +58,14 @@ dependencies {
   javaagentLibs(project(":profiler"))
 
   upstreamAgent("io.opentelemetry.javaagent:opentelemetry-javaagent")
+  upstreamSbom("io.opentelemetry.javaagent:opentelemetry-javaagent") {
+    isTransitive = false
+    artifact {
+      classifier = "spdx"
+      extension = "json"
+      type = "json"
+    }
+  }
 }
 
 val javaagentDependencies = dependencies
@@ -62,6 +74,7 @@ spdxSbom {
   targets {
     create("splunk-otel-javaagent") {
       configurations.set(listOf(bootstrapLibs.name, javaagentLibs.name, upstreamAgent.name))
+      outputFile.set(layout.buildDirectory.file("sbom/splunk-dependencies.spdx.json"))
       scm {
         uri.set("https://github.com/signalfx/splunk-otel-java")
         revision.set(
@@ -79,7 +92,7 @@ spdxSbom {
   }
 }
 
-val agentSbom = tasks.named<SpdxSbomTask>("spdxSbomForSplunk-otel-javaagent") {
+val splunkSbom = tasks.named<SpdxSbomTask>("spdxSbomForSplunk-otel-javaagent") {
   taskExtension.set(object : DefaultSpdxSbomTaskExtension() {
     // Describe public artifacts even when CI resolves them through a repository mirror.
     override fun mapRepoUri(original: URI?, moduleId: ModuleVersionIdentifier): URI = URI.create(if (moduleId.version.endsWith("-SNAPSHOT")) {
@@ -88,6 +101,21 @@ val agentSbom = tasks.named<SpdxSbomTask>("spdxSbomForSplunk-otel-javaagent") {
       "https://repo.maven.apache.org/maven2/"
     })
   })
+}
+
+val upstreamJarArtifact = upstreamAgent.incoming.artifacts.resolvedArtifacts.map { it.single() }
+val upstreamSbomArtifact = upstreamSbom.incoming.artifacts.resolvedArtifacts.map { it.single() }
+val agentSbom = tasks.register<MergeSpdxSbomTask>("mergeSpdxSbom") {
+  distributionSbom.set(splunkSbom.flatMap { it.outputFile })
+  supplierSbom.set(layout.file(upstreamSbomArtifact.map { it.file }))
+  supplierJar.set(layout.file(upstreamJarArtifact.map { it.file }))
+  // Snapshot identities include the timestamp/build number, not just the -SNAPSHOT version.
+  jarComponent.set(upstreamJarArtifact.map { it.id.componentIdentifier.displayName })
+  sbomComponent.set(upstreamSbomArtifact.map { it.id.componentIdentifier.displayName })
+  outputFile.set(layout.buildDirectory.file("spdx/splunk-otel-javaagent.spdx.json"))
+}
+tasks.named("spdxSbom") {
+  dependsOn(agentSbom)
 }
 
 // collect all instrumentation sub projects

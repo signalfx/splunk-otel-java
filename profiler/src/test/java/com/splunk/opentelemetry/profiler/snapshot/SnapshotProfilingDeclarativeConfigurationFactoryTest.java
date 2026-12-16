@@ -20,7 +20,7 @@ import static com.splunk.opentelemetry.testing.declarativeconfig.DeclarativeConf
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.splunk.opentelemetry.testing.declarativeconfig.DeclarativeConfigTestUtil;
-import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
+import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.OpenTelemetryConfigurationModel;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;

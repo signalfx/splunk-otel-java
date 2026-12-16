@@ -17,8 +17,8 @@
 package com.splunk.opentelemetry.sampler;
 
 import com.google.auto.service.AutoService;
-import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
-import io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider;
+import io.opentelemetry.api.config.DeclarativeConfigProperties;
+import io.opentelemetry.sdk.autoconfigure.spi.declarativeconfig.ComponentProvider;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 
 @AutoService(ComponentProvider.class)

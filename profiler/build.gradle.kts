@@ -22,6 +22,7 @@ sourceSets {
 dependencies {
   compileOnly(project(":custom"))
   implementation(project(":instrumentation:jvm-metrics"))
+  compileOnly("io.opentelemetry:opentelemetry-api-incubator")
   compileOnly("io.opentelemetry:opentelemetry-sdk")
   compileOnly("io.opentelemetry:opentelemetry-sdk-extension-autoconfigure")
   compileOnly("io.opentelemetry:opentelemetry-sdk-extension-autoconfigure-spi")

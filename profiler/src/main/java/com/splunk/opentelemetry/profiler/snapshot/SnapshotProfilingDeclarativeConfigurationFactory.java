@@ -16,9 +16,9 @@
 
 package com.splunk.opentelemetry.profiler.snapshot;
 
-import static io.opentelemetry.api.incubator.config.DeclarativeConfigProperties.empty;
+import static io.opentelemetry.api.config.DeclarativeConfigProperties.empty;
 
-import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
+import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import java.time.Duration;
 import java.util.logging.Logger;
 

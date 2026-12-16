@@ -121,8 +121,7 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
 
     if (shouldThrottleRemoteConfig(receiptTimeNanos)) {
       logger.info(
-          () -> "Received remote configuration " + remoteConfig.config_hash + " was throttled");
-      reportRemoteConfigFailure(remoteConfig.config_hash, "THROTTLED", opampClient);
+          () -> "Skipping remote configuration " + remoteConfig.config_hash + " due to throttling");
       return;
     }
     lastRemoteConfigReceiptNanos = receiptTimeNanos;

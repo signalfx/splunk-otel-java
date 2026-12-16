@@ -17,7 +17,7 @@
 package com.splunk.opentelemetry.opamp;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -50,7 +50,6 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -476,27 +475,25 @@ class RemoteConfigProcessorImplTest {
             intervalMillis,
             clock);
 
-    // when
     processor.applyConfig(initialConfig, opampClient);
     clock.advance(halfIntervalMillis, TimeUnit.MILLISECONDS);
     processor.applyConfig(initialConfig, opampClient);
+    clearInvocations(opampClient, effectiveConfigReporter, snapshotProfilingSupervisor);
+
+    // when
     clock.advance(intervalMillis - halfIntervalMillis - 1, TimeUnit.MILLISECONDS);
     processor.applyConfig(updatedConfig, opampClient);
+
+    // then
+    verifyNoInteractions(
+        opampClient, effectiveConfigReporter, profilingSupervisor, snapshotProfilingSupervisor);
+
+    // when the original throttle interval ends
     clock.advance(1, TimeUnit.MILLISECONDS);
     processor.applyConfig(updatedConfig, opampClient);
 
     // then
-    InOrder statusReports = inOrder(opampClient);
-    statusReports
-        .verify(opampClient)
-        .setRemoteConfigStatus(
-            new RemoteConfigStatus.Builder()
-                .last_remote_config_hash(updatedConfigHash)
-                .status(RemoteConfigStatuses.RemoteConfigStatuses_FAILED)
-                .error_message("THROTTLED")
-                .build());
-    statusReports
-        .verify(opampClient)
+    verify(opampClient)
         .setRemoteConfigStatus(
             new RemoteConfigStatus.Builder()
                 .last_remote_config_hash(updatedConfigHash)
@@ -516,8 +513,8 @@ class RemoteConfigProcessorImplTest {
         """;
     AgentRemoteConfig invalidConfig =
         createRemoteConfig(ByteString.encodeUtf8("invalid"), INVALID_REMOTE_CONFIG_YAML);
-    ByteString validConfigHash = ByteString.encodeUtf8("valid");
-    AgentRemoteConfig validConfig = createRemoteConfig(validConfigHash, validConfigYaml);
+    AgentRemoteConfig validConfig =
+        createRemoteConfig(ByteString.encodeUtf8("valid"), validConfigYaml);
 
     Clock clock = mock(Clock.class);
     when(clock.nanoTime()).thenReturn(TimeUnit.SECONDS.toNanos(1), TimeUnit.SECONDS.toNanos(2));
@@ -529,18 +526,15 @@ class RemoteConfigProcessorImplTest {
             60000,
             clock);
 
-    // when
     processor.applyConfig(invalidConfig, opampClient);
+    clearInvocations(opampClient, effectiveConfigReporter);
+
+    // when
     processor.applyConfig(validConfig, opampClient);
 
     // then
-    verify(opampClient)
-        .setRemoteConfigStatus(
-            new RemoteConfigStatus.Builder()
-                .last_remote_config_hash(validConfigHash)
-                .status(RemoteConfigStatuses.RemoteConfigStatuses_FAILED)
-                .error_message("THROTTLED")
-                .build());
+    verifyNoInteractions(
+        opampClient, effectiveConfigReporter, profilingSupervisor, snapshotProfilingSupervisor);
   }
 
   @Test

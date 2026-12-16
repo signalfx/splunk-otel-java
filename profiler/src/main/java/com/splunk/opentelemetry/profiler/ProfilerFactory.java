@@ -27,7 +27,7 @@ import com.splunk.opentelemetry.profiler.threaddump.StackTraceFilter;
 import com.splunk.opentelemetry.profiler.threaddump.ThreadDumpProcessor;
 import com.splunk.opentelemetry.profiler.threaddump.ThreadDumpProcessorImpl;
 import com.splunk.opentelemetry.profiler.util.DeclarativeConfigPropertiesUtil;
-import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
+import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.sdk.logs.LogRecordProcessor;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.export.LogRecordExporter;

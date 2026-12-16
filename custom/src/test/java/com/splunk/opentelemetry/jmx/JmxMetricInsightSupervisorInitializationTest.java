@@ -74,7 +74,14 @@ class JmxMetricInsightSupervisorInitializationTest {
 
   @ParameterizedTest
   @ValueSource(
-      strings = {"disabled: [jmx]", "default_enabled: false", "enabled: [jmx]\ndisabled: [jmx]"})
+      strings = {
+        "disabled: [jmx]",
+        "default_enabled: false",
+        """
+        enabled: [jmx]
+        disabled: [jmx]
+        """
+      })
   void disabledDeclarativeConfigurationRejectsRemoteUpdates(String instrumentation)
       throws Exception {
     var sdk = createAutoConfiguredSdk(YAML.formatted(instrumentation.indent(6)), tempDir, cleanup);
@@ -99,7 +106,14 @@ class JmxMetricInsightSupervisorInitializationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"default_enabled: true", "default_enabled: false\nenabled: [jmx]"})
+  @ValueSource(
+      strings = {
+        "default_enabled: true",
+        """
+        default_enabled: false
+        enabled: [jmx]
+        """
+      })
   void enabledConfigurationPublishesCollectingSupervisor(String instrumentation) throws Exception {
     var sdk = createAutoConfiguredSdk(YAML.formatted(instrumentation.indent(6)), tempDir, cleanup);
     var supervisor =

@@ -213,7 +213,12 @@ class RemoteConfigProcessorImplTest {
       AgentRemoteConfig remoteConfig =
           createRemoteConfig(
               ByteString.encodeUtf8("jmx-config-hash"),
-              "instrumentation/development:\n  java:\n    " + jmxNode + "\n");
+              """
+              instrumentation/development:
+                java:
+                  %s
+              """
+                  .formatted(jmxNode));
 
       handler.applyConfig(remoteConfig, opampClient);
 
@@ -233,7 +238,11 @@ class RemoteConfigProcessorImplTest {
       AgentRemoteConfig remoteConfig =
           createRemoteConfig(
               ByteString.encodeUtf8("jmx-config-hash"),
-              "instrumentation/development:\n  java:\n    jmx: {}\n");
+              """
+              instrumentation/development:
+                java:
+                  jmx: {}
+              """);
 
       handler.applyConfig(remoteConfig, opampClient);
 
@@ -248,7 +257,11 @@ class RemoteConfigProcessorImplTest {
         strings = {
           "{}",
           "instrumentation/development: {}",
-          "instrumentation/development:\n  java:\n    jdbc: {}\n"
+          """
+          instrumentation/development:
+            java:
+              jdbc: {}
+          """
         })
     void ignoresConfigurationWithoutInstrumentationJmxNode(String yaml) {
       handler.applyConfig(

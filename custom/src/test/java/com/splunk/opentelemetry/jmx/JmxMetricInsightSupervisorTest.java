@@ -78,12 +78,15 @@ class JmxMetricInsightSupervisorTest {
     var name = new ObjectName("splunk.test:type=SupervisedMonitor");
     server.registerMBean(new StandardMBean(() -> 7, CallMonitorMBean.class), name);
     cleanup.deferCleanup(() -> server.unregisterMBean(name));
+    String metricFilterYaml =
+        """
+        metrics:
+          included: [test.supervisor.*]
+        """;
     var supervisor =
         new JmxMetricInsightSupervisor(
             new JmxMetricsService(sdk),
-            config(
-                defaultRuleWithMetric("test.supervisor.original")
-                    + "metrics:\n  included: [test.supervisor.*]\n"));
+            config(defaultRuleWithMetric("test.supervisor.original") + metricFilterYaml));
     cleanup.deferCleanup(supervisor);
 
     supervisor.start();

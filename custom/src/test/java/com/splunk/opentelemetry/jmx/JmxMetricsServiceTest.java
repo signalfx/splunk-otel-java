@@ -188,8 +188,14 @@ class JmxMetricsServiceTest {
   @ParameterizedTest
   @ValueSource(
       strings = {
-        "metrics: {included: [test.jmx.builtin.metric]}\nrules: {}",
-        "metrics: {included: [test.jmx.builtin.metric]}\nrules: invalid"
+        """
+        metrics: {included: [test.jmx.builtin.metric]}
+        rules: {}
+        """,
+        """
+        metrics: {included: [test.jmx.builtin.metric]}
+        rules: invalid
+        """
       })
   void startsWithBundledMetricsWhenInlineRulesNodeIsMalformed(String yaml) throws Exception {
     var server = ManagementFactory.getPlatformMBeanServer();

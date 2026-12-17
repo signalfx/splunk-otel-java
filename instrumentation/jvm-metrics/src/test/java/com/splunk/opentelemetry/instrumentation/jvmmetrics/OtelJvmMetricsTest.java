@@ -22,10 +22,8 @@ import java.util.ArrayList;
 import java.util.List;
 import org.assertj.core.api.AbstractIterableAssert;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
-@ExtendWith(AgentInstrumentationExtension.class)
 class OtelJvmMetricsTest {
   private static final String INSTRUMENTATION_NAME = "com.splunk.jvm-metrics";
 

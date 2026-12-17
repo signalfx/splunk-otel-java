@@ -17,6 +17,7 @@
 package com.splunk.opentelemetry.opamp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -32,10 +33,21 @@ import com.splunk.opentelemetry.profiler.ProfilingSupervisor;
 import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingConfiguration;
 import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingSupervisor;
 import io.opentelemetry.api.config.DeclarativeConfigProperties;
+import io.opentelemetry.instrumentation.testing.internal.AutoCleanupExtension;
+import io.opentelemetry.javaagent.extension.instrumentation.internal.AgentDistributionConfig;
 import io.opentelemetry.opamp.client.OpampClient;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.data.MetricData;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import java.lang.management.ManagementFactory;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import javax.management.ObjectName;
+import javax.management.StandardMBean;
 import okio.ByteString;
 import opamp.proto.AgentConfigFile;
 import opamp.proto.AgentConfigMap;
@@ -47,6 +59,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -176,9 +190,27 @@ class RemoteConfigProcessorImplTest {
 
   @Nested
   class JmxConfigurationTest {
+    @RegisterExtension static final AutoCleanupExtension cleanup = AutoCleanupExtension.create();
+
     @Test
-    void forwardsInstrumentationJmxSettingsToSupervisor() throws Exception {
+    void appliesAllSupportedJmxSettingsFromRemoteYaml(@TempDir Path tempDir) throws Exception {
       // given
+      Path rulesFile = tempDir.resolve("remote-jmx-rules.yaml");
+      Files.writeString(
+          rulesFile,
+          """
+          rules:
+            - bean: splunk.test:type=RemoteJmxMonitor
+              mapping:
+                CallCount:
+                  metric: test.jmx.allowed.file
+                  type: counter
+                  unit: "{call}"
+          """);
+      registerMBean(
+          "Catalina:type=GlobalRequestProcessor,name=remote-jmx-test",
+          new StandardMBean(() -> 7, TomcatRequestProcessorMBean.class));
+      var reader = InMemoryMetricReader.create();
       AgentRemoteConfig remoteConfig =
           createRemoteConfig(
               ByteString.encodeUtf8("jmx-config-hash"),
@@ -187,27 +219,67 @@ class RemoteConfigProcessorImplTest {
                 java:
                   jmx:
                     discovery:
-                      delay: 2000
+                      delay: 1000
+                    config:
+                      - '%s'
+                    metrics:
+                      included: [test.jmx.allowed.*, tomcat.request.count]
+                      excluded: [test.jmx.allowed.excluded]
+                      experimental:
+                        included: [tomcat.request.count]
                     rules:
-                      - bean: test:type=Monitor
-              """);
+                      - bean: java.lang:type=ClassLoading
+                        mapping:
+                          LoadedClassCount:
+                            metric: test.jmx.allowed.inline
+                            type: gauge
+                            unit: "{class}"
+                          TotalLoadedClassCount:
+                            metric: test.jmx.allowed.excluded
+                            type: counter
+                            unit: "{class}"
+                          UnloadedClassCount:
+                            metric: test.jmx.unselected
+                            type: counter
+                            unit: "{class}"
+              """
+                  .formatted(rulesFile.toString().replace("'", "''")));
 
-      // when
-      handler.applyConfig(remoteConfig, opampClient);
+      AgentDistributionConfig.resetForTest();
+      try (var sdk =
+              OpenTelemetrySdk.builder()
+                  .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build())
+                  .build();
+          var supervisor =
+              JmxMetricInsightSupervisor.initialize(sdk, DeclarativeConfigProperties.empty())) {
+        supervisor.start();
+        var processor =
+            new RemoteConfigProcessorImpl(
+                profilingSupervisor,
+                snapshotProfilingSupervisor,
+                supervisor,
+                effectiveConfigReporter);
 
-      // then
-      ArgumentCaptor<DeclarativeConfigProperties> configuration =
-          ArgumentCaptor.forClass(DeclarativeConfigProperties.class);
-      verify(jmxMetricInsightSupervisor).applyConfiguration(configuration.capture());
-      assertThat(DeclarativeConfigProperties.toMap(configuration.getValue()))
-          .isEqualTo(
-              Map.of(
-                  "discovery", Map.of("delay", 2000L),
-                  "rules", List.of(Map.of("bean", "test:type=Monitor"))));
-      assertThat(getFinalReportedRemoteConfigStatus().status)
-          .isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED);
-      verifyNoInteractions(profilingSupervisor, snapshotProfilingSupervisor);
-      verify(effectiveConfigReporter).reportEffectiveConfigIfChanged();
+        // when
+        processor.applyConfig(remoteConfig, opampClient);
+
+        // then
+        assertThat(getFinalReportedRemoteConfigStatus().status)
+            .isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED);
+        verifyNoInteractions(profilingSupervisor, snapshotProfilingSupervisor);
+        verify(effectiveConfigReporter).reportEffectiveConfigIfChanged();
+        awaitJmxMetrics(reader, "test.jmx.allowed.inline", "tomcat.request.count");
+
+        // when
+        // Register after the first discovery so the file metric requires another discovery cycle.
+        registerMBean(
+            "splunk.test:type=RemoteJmxMonitor",
+            new StandardMBean(() -> 7, CallMonitorMBean.class));
+
+        // then
+        awaitJmxMetrics(
+            reader, "test.jmx.allowed.inline", "test.jmx.allowed.file", "tomcat.request.count");
+      }
     }
 
     @ParameterizedTest
@@ -286,6 +358,32 @@ class RemoteConfigProcessorImplTest {
       assertThat(getFinalReportedRemoteConfigStatus().status)
           .isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED);
       verify(effectiveConfigReporter).reportEffectiveConfigIfChanged();
+    }
+
+    private static void registerMBean(String objectName, StandardMBean mBean) throws Exception {
+      var server = ManagementFactory.getPlatformMBeanServer();
+      var name = new ObjectName(objectName);
+      server.registerMBean(mBean, name);
+      cleanup.deferCleanup(() -> server.unregisterMBean(name));
+    }
+
+    private static void awaitJmxMetrics(InMemoryMetricReader reader, String... names) {
+      await()
+          .atMost(Duration.ofSeconds(10))
+          .untilAsserted(() ->
+              assertThat(reader.collectAllMetrics())
+                  .filteredOn(metric ->
+                      metric.getInstrumentationScopeInfo().getName().equals("io.opentelemetry.jmx"))
+                  .extracting(MetricData::getName)
+                  .containsExactlyInAnyOrder(names));
+    }
+
+    public interface CallMonitorMBean {
+      long getCallCount();
+    }
+
+    public interface TomcatRequestProcessorMBean {
+      long getrequestCount();
     }
   }
 

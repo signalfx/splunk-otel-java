@@ -87,7 +87,8 @@ public class JmxMetricInsightSupervisor implements AutoCloseable {
    * Replaces the current configuration with a complete {@code instrumentation/development.java.jmx}
    * node. Omitted settings use their defaults. An empty node resets collection to defaults.
    *
-   * <p>Invalid inline rules cause an exception and leave the previous collection active.
+   * <p>Invalid inline rules and rule file load failures cause an exception and leave the previous
+   * collection active.
    */
   public synchronized void applyConfiguration(DeclarativeConfigProperties update) throws Exception {
     checkOpen();

@@ -35,6 +35,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import javax.management.ObjectName;
 import javax.management.StandardMBean;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,6 +43,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class JmxMetricsServiceTest {
@@ -132,6 +134,36 @@ class JmxMetricsServiceTest {
         .hasMessage("Invalid inline JMX rule")
         .hasCauseInstanceOf(IllegalArgumentException.class);
     awaitMetrics("test.metric.original");
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = "rules: [not-a-rule]")
+  void rejectsMissingOrMalformedRuleFileWithoutStoppingCollection(String fileContents)
+      throws Exception {
+    // given
+    Path rulesFile = tempDir.resolve("remote-rules.yaml");
+    if (fileContents != null) {
+      Files.writeString(rulesFile, fileContents);
+    }
+    var update =
+        DeclarativeConfiguration.toConfigProperties(
+            Map.of("config", List.of(rulesFile.toString())));
+    var service = newService();
+    service.start(inlineRules("test.metric.original"));
+    awaitMetrics("test.metric.original");
+
+    // when
+    var failure = catchThrowable(() -> service.reconfigure(update));
+
+    // then
+    assertThat(failure)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Error while loading JMX configuration from " + rulesFile)
+        .hasCauseInstanceOf(IllegalArgumentException.class);
+    assertThat(jmxMetrics())
+        .extracting(MetricData::getName)
+        .containsExactly("test.metric.original");
   }
 
   @ParameterizedTest

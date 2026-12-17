@@ -28,7 +28,6 @@ import io.opentelemetry.instrumentation.api.incubator.config.internal.SelectorCo
 import io.opentelemetry.instrumentation.jmx.JmxTelemetry;
 import io.opentelemetry.instrumentation.jmx.JmxTelemetryBuilder;
 import io.opentelemetry.instrumentation.jmx.internal.Internal;
-import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.List;
@@ -51,8 +50,8 @@ class JmxMetricsService implements AutoCloseable {
   }
 
   /**
-   * Starts local collection through the supplied SDK's metric readers. Invalid inline rules are
-   * logged and skipped.
+   * Starts local collection through the supplied SDK's metric readers. Invalid inline rules and
+   * rule file load failures are logged and skipped.
    *
    * <p>Repeated calls while running leave the current collection unchanged. Close this service
    * before starting it with different rules. The caller owns its lifecycle, including shutdown.
@@ -115,9 +114,9 @@ class JmxMetricsService implements AutoCloseable {
   // Implementation copied from upstream JmxMetricInsightInstaller class.
   static void configure(
       JmxTelemetryBuilder jmx, DeclarativeConfigProperties config, boolean continueOnError) {
-    config.getScalarList("config", String.class, emptyList()).stream()
-        .map(Paths::get)
-        .forEach(path -> addFileRules(path, jmx));
+    config
+        .getScalarList("config", String.class, emptyList())
+        .forEach(path -> addFileRules(path, jmx, continueOnError));
 
     addInlineRules(config, jmx, continueOnError);
 
@@ -168,12 +167,12 @@ class JmxMetricsService implements AutoCloseable {
     }
   }
 
-  private static void addFileRules(Path path, JmxTelemetryBuilder builder) {
+  private static void addFileRules(
+      String path, JmxTelemetryBuilder builder, boolean continueOnError) {
     try {
-      builder.addRules(path);
+      builder.addRules(Paths.get(path));
     } catch (RuntimeException e) {
-      // for now only log JMX metric configuration errors as they do not prevent agent startup
-      logger.log(SEVERE, "Error while loading JMX configuration from " + path, e);
+      logOrThrow(continueOnError, "Error while loading JMX configuration from " + path, e);
     }
   }
 

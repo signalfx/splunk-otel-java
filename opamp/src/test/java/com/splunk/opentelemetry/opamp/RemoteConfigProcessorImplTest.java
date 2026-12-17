@@ -178,6 +178,7 @@ class RemoteConfigProcessorImplTest {
   class JmxConfigurationTest {
     @Test
     void forwardsInstrumentationJmxSettingsToSupervisor() throws Exception {
+      // given
       AgentRemoteConfig remoteConfig =
           createRemoteConfig(
               ByteString.encodeUtf8("jmx-config-hash"),
@@ -191,8 +192,10 @@ class RemoteConfigProcessorImplTest {
                       - bean: test:type=Monitor
               """);
 
+      // when
       handler.applyConfig(remoteConfig, opampClient);
 
+      // then
       ArgumentCaptor<DeclarativeConfigProperties> configuration =
           ArgumentCaptor.forClass(DeclarativeConfigProperties.class);
       verify(jmxMetricInsightSupervisor).applyConfiguration(configuration.capture());
@@ -210,6 +213,7 @@ class RemoteConfigProcessorImplTest {
     @ParameterizedTest
     @ValueSource(strings = {"jmx:", "jmx: {}"})
     void forwardsAnEmptyInstrumentationJmxNode(String jmxNode) throws Exception {
+      // given
       AgentRemoteConfig remoteConfig =
           createRemoteConfig(
               ByteString.encodeUtf8("jmx-config-hash"),
@@ -220,8 +224,10 @@ class RemoteConfigProcessorImplTest {
               """
                   .formatted(jmxNode));
 
+      // when
       handler.applyConfig(remoteConfig, opampClient);
 
+      // then
       ArgumentCaptor<DeclarativeConfigProperties> configuration =
           ArgumentCaptor.forClass(DeclarativeConfigProperties.class);
       verify(jmxMetricInsightSupervisor).applyConfiguration(configuration.capture());
@@ -231,7 +237,8 @@ class RemoteConfigProcessorImplTest {
     }
 
     @Test
-    void reportsFailureWhenSupervisorCannotApplyTheUpdate() throws Exception {
+    void reportsFailedRemoteConfigStatusWhenJmxUpdateIsRejected() throws Exception {
+      // given
       doThrow(new IllegalArgumentException("Invalid JMX rules"))
           .when(jmxMetricInsightSupervisor)
           .applyConfiguration(any());
@@ -244,8 +251,10 @@ class RemoteConfigProcessorImplTest {
                   jmx: {}
               """);
 
+      // when
       handler.applyConfig(remoteConfig, opampClient);
 
+      // then
       RemoteConfigStatus status = getFinalReportedRemoteConfigStatus();
       assertThat(status.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_FAILED);
       assertThat(status.error_message).contains("Invalid JMX rules");
@@ -264,9 +273,14 @@ class RemoteConfigProcessorImplTest {
           """
         })
     void ignoresConfigurationWithoutInstrumentationJmxNode(String yaml) {
-      handler.applyConfig(
-          createRemoteConfig(ByteString.encodeUtf8("jmx-config-hash"), yaml), opampClient);
+      // given
+      AgentRemoteConfig remoteConfig =
+          createRemoteConfig(ByteString.encodeUtf8("jmx-config-hash"), yaml);
 
+      // when
+      handler.applyConfig(remoteConfig, opampClient);
+
+      // then
       verifyNoInteractions(
           jmxMetricInsightSupervisor, profilingSupervisor, snapshotProfilingSupervisor);
       assertThat(getFinalReportedRemoteConfigStatus().status)

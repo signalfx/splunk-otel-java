@@ -46,8 +46,15 @@ public class JmxMetricInsightSupervisor implements AutoCloseable {
 
   public static JmxMetricInsightSupervisor initialize(
       OpenTelemetry openTelemetry, @Nullable DeclarativeConfigProperties startupConfiguration) {
+    return initialize(new JmxMetricsService(openTelemetry), startupConfiguration);
+  }
+
+  @VisibleForTesting
+  static JmxMetricInsightSupervisor initialize(
+      JmxMetricsService metricsService,
+      @Nullable DeclarativeConfigProperties startupConfiguration) {
     JmxMetricInsightSupervisor supervisor =
-        new JmxMetricInsightSupervisor(new JmxMetricsService(openTelemetry), startupConfiguration);
+        new JmxMetricInsightSupervisor(metricsService, startupConfiguration);
     if (!instance.compareAndSet(null, supervisor)) {
       throw new IllegalStateException("JMX supervisor is already initialized");
     }

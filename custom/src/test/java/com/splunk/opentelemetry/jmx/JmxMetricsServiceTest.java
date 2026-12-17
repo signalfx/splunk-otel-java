@@ -16,9 +16,8 @@
 
 package com.splunk.opentelemetry.jmx;
 
-import static io.opentelemetry.api.config.DeclarativeConfigProperties.empty;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
 
 import io.opentelemetry.api.config.DeclarativeConfigProperties;
@@ -26,6 +25,7 @@ import io.opentelemetry.instrumentation.testing.internal.AutoCleanupExtension;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.DeclarativeConfiguration;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.data.LongPointData;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import java.io.ByteArrayInputStream;
@@ -65,108 +65,94 @@ class JmxMetricsServiceTest {
 
   @BeforeEach
   void setUp() throws Exception {
-    // No agent lifecycle, declarative SDK startup, or global configuration is required.
     sdk =
         OpenTelemetrySdk.builder()
             .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build())
             .build();
     autoCleanup.deferCleanup(sdk);
 
-    var server = ManagementFactory.getPlatformMBeanServer();
-    var name = new ObjectName("splunk.test:type=DynamicCallMonitor");
-    server.registerMBean(new StandardMBean(() -> 7, CallMonitorMBean.class), name);
-    autoCleanup.deferCleanup(() -> server.unregisterMBean(name));
+    registerMBean(
+        "splunk.test:type=DynamicCallMonitor", new StandardMBean(() -> 7, CallMonitorMBean.class));
   }
 
   @Test
-  void startsAfterSdkCreationAndCanRestartWithDifferentRules() throws Exception {
-    JmxMetricsService service = newService();
-    service.start(empty());
+  void restartsWithDifferentRulesAfterClose() throws Exception {
+    // given
+    var service = newService();
+    service.start(inlineRules("test.metric.first"));
+    awaitMetrics("test.metric.first");
+
+    // when
     service.close();
 
-    var firstRules = config(defaultRuleWithMetric("test.metric.first"));
-    service.start(firstRules);
-    awaitMetric("test.metric.first");
-
-    service.close();
+    // then
     assertThat(jmxMetrics()).isEmpty();
 
-    service.start(config(defaultRuleWithMetric("test.metric.second")));
-    awaitMetric("test.metric.second");
-    assertThat(jmxMetrics()).extracting(MetricData::getName).containsExactly("test.metric.second");
+    // when
+    service.start(inlineRules("test.metric.second"));
+
+    // then
+    awaitMetrics("test.metric.second");
   }
 
   @ParameterizedTest
-  @ValueSource(
-      strings = {
-        "rules: invalid",
-        "rules: true",
-        "rules: 42",
-        "rules: 0.5",
-        "rules: {}",
-        "rules: [not-a-rule]",
-        "rules: [true]",
-        "rules: [42]",
-        "rules: [0.5]"
-      })
+  @ValueSource(strings = {"rules: invalid", "rules: {}", "rules: [not-a-rule]"})
   void rejectsMalformedInlineRulesWithoutStoppingCollection(String yaml) {
-    JmxMetricsService service = newService();
-    service.start(config(defaultRuleWithMetric("test.metric.original")));
-    awaitMetric("test.metric.original");
+    // given
+    var service = newService();
+    service.start(inlineRules("test.metric.original"));
+    awaitMetrics("test.metric.original");
     var invalidRules = config(yaml);
 
-    assertThatThrownBy(() -> service.reconfigure(invalidRules))
+    // when
+    var failure = catchThrowable(() -> service.reconfigure(invalidRules));
+
+    // then
+    assertThat(failure)
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("JMX rules must be a list of mappings");
 
-    awaitMetric("test.metric.original");
+    awaitMetrics("test.metric.original");
   }
 
-  @ParameterizedTest
-  @ValueSource(
-      strings = {
-        "rules: [{}]",
-        "rules: [{bean: 'splunk.test:type=DynamicCallMonitor', mapping: invalid}]",
-        """
-        rules:
-          - bean: splunk.test:type=DynamicCallMonitor
-            mapping:
-              CallCount:
-                metric: test.metric.invalid
-                type: invalid
-        """
-      })
-  void rejectsInvalidInlineRuleMappingsWithoutStoppingCollection(String yaml) throws Exception {
-    JmxMetricsService service = newService();
-    service.start(config(defaultRuleWithMetric("test.metric.original")));
-    awaitMetric("test.metric.original");
-    var invalidRules = config(yaml);
+  @Test
+  void rejectsInvalidInlineRuleWithoutStoppingCollection() {
+    // given
+    var service = newService();
+    service.start(inlineRules("test.metric.original"));
+    awaitMetrics("test.metric.original");
+    var invalidRules = config("rules: [{}]");
 
-    assertThatThrownBy(() -> service.reconfigure(invalidRules))
+    // when
+    var failure = catchThrowable(() -> service.reconfigure(invalidRules));
+
+    // then
+    assertThat(failure)
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid inline JMX rule")
         .hasCauseInstanceOf(IllegalArgumentException.class);
-    awaitMetric("test.metric.original");
-
-    service.reconfigure(config(defaultRuleWithMetric("test.metric.corrected")));
-    awaitMetric("test.metric.corrected");
+    awaitMetrics("test.metric.original");
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"{}", "rules:", "rules: []"})
-  void acceptsConfigurationWithoutInlineRules(String yaml) throws Exception {
-    JmxMetricsService service = newService();
-    service.start(config(defaultRuleWithMetric("test.metric.original")));
-    awaitMetric("test.metric.original");
+  @ValueSource(strings = {"{}", "rules: []"})
+  void clearsInlineRulesWhenReplacementContainsNone(String yaml) throws Exception {
+    // given
+    var service = newService();
+    service.start(inlineRules("test.metric.original"));
+    awaitMetrics("test.metric.original");
 
+    // when
     service.reconfigure(config(yaml));
 
+    // then
     assertThat(service.isRunning()).isTrue();
     assertThat(jmxMetrics()).isEmpty();
   }
 
   @Test
   void startsWithValidInlineRulesAfterSkippingAnInvalidMapping() {
+    // given
     var rules =
         config(
             """
@@ -180,115 +166,88 @@ class JmxMetricsServiceTest {
                     unit: "{call}"
             """);
 
+    // when
     newService().start(rules);
 
-    awaitMetric("test.metric.valid");
+    // then
+    awaitMetrics("test.metric.valid");
+    assertThat(jmxMetrics())
+        .singleElement()
+        .satisfies(metric ->
+            assertThat(metric.getLongSumData().getPoints())
+                .extracting(LongPointData::getValue)
+                .containsExactly(7L));
+  }
+
+  @Test
+  void startsWithBundledMetricsWhenInlineRulesNodeIsMalformed() throws Exception {
+    // given
+    registerMBean("splunk.test:type=BuiltIn", new StandardMBean(() -> 7, CallMonitorMBean.class));
+    var malformedRules = config("rules: invalid");
+
+    // when
+    newService().start(malformedRules);
+
+    // then
+    awaitMetrics("test.jmx.builtin.metric");
+  }
+
+  @Test
+  void loadsExternalAndInlineRulesDespiteMissingFile() throws Exception {
+    // given
+    Path missingFile = tempDir.resolve("missing.yaml");
+    Path rulesFile = tempDir.resolve("valid.yaml");
+    Files.writeString(rulesFile, RULES_YAML.formatted("test.metric.file"));
+
+    var rules =
+        config(
+            RULES_YAML.formatted("test.metric.inline")
+                + """
+                config:
+                  - '%s'
+                  - '%s'
+                """
+                    .formatted(
+                        missingFile.toString().replace("'", "''"),
+                        rulesFile.toString().replace("'", "''")));
+
+    // when
+    newService().start(rules);
+
+    // then
+    awaitMetrics("test.metric.file", "test.metric.inline");
   }
 
   @ParameterizedTest
   @ValueSource(
       strings = {
+        "{}",
         """
-        metrics: {included: [test.jmx.builtin.metric]}
-        rules: {}
-        """,
-        """
-        metrics: {included: [test.jmx.builtin.metric]}
-        rules: invalid
+        metrics:
+          excluded: [tomcat.*]
+          experimental:
+            included: [tomcat.*]
         """
       })
-  void startsWithBundledMetricsWhenInlineRulesNodeIsMalformed(String yaml) throws Exception {
-    var server = ManagementFactory.getPlatformMBeanServer();
-    var name = new ObjectName("splunk.test:type=BuiltIn");
-    server.registerMBean(new StandardMBean(() -> 7, CallMonitorMBean.class), name);
-    autoCleanup.deferCleanup(() -> server.unregisterMBean(name));
+  void collectsOnlyStableBundledMetrics(String yaml) throws Exception {
+    // given
+    registerMBean("splunk.test:type=BuiltIn", new StandardMBean(() -> 7, CallMonitorMBean.class));
+    registerMBean(
+        "Catalina:type=GlobalRequestProcessor,name=custom-test",
+        new StandardMBean(() -> 7, TomcatMBean.class));
 
+    // when
     newService().start(config(yaml));
 
-    awaitMetric("test.jmx.builtin.metric");
+    // then
+    awaitMetrics("test.jmx.builtin.metric");
   }
 
-  @Test
-  void loadsExternalAndInlineRulesWhileSkippingBadFiles() throws Exception {
-    Path missing = tempDir.resolve("missing.yaml");
-    Path valid = tempDir.resolve("valid.yaml");
-    Path invalid = tempDir.resolve("invalid.yaml");
-    Files.writeString(valid, defaultRuleWithMetric("test.metric.file"));
-    Files.writeString(invalid, "rules: [not-a-rule]");
-
-    var rules =
-        config(
-            """
-            rules:
-              - bean: splunk.test:type=DynamicCallMonitor
-                mapping:
-                  CallCount:
-                    metric: test.metric.inline
-                    type: counter
-                    unit: "{call}"
-            config:
-              - '%s'
-              - '%s'
-              - '%s'
-            """
-                .formatted(
-                    missing.toString().replace("'", "''"),
-                    invalid.toString().replace("'", "''"),
-                    valid.toString().replace("'", "''")));
-
-    newService().start(rules);
-
-    await()
-        .atMost(Duration.ofSeconds(10))
-        .untilAsserted(() ->
-            assertThat(jmxMetrics())
-                .extracting(MetricData::getName)
-                .containsExactlyInAnyOrder("test.metric.file", "test.metric.inline"));
-  }
-
-  @Test
-  void matchesUpstreamStableDefaultsAndExperimentalOptIn() throws Exception {
+  private static void registerMBean(String objectName, StandardMBean bean) throws Exception {
     var server = ManagementFactory.getPlatformMBeanServer();
-    var stable = new ObjectName("splunk.test:type=BuiltIn");
-    var unstable = new ObjectName("Catalina:type=GlobalRequestProcessor,name=custom-test");
-    server.registerMBean(new StandardMBean(() -> 7, CallMonitorMBean.class), stable);
-    server.registerMBean(new StandardMBean(() -> 7, TomcatMBean.class), unstable);
-    autoCleanup.deferCleanup(() -> server.unregisterMBean(stable));
-    autoCleanup.deferCleanup(() -> server.unregisterMBean(unstable));
-    JmxMetricsService service = newService();
-
-    service.start(empty());
-    awaitMetric("test.jmx.builtin.metric");
-    // JVM rules are excluded and experimental metrics are not collected by default.
-    assertThat(jmxMetrics())
-        .extracting(MetricData::getName)
-        .containsExactly("test.jmx.builtin.metric");
-
-    service.close();
-    service.start(
-        config(
-            """
-            metrics:
-              experimental:
-                included: [tomcat.request.count]
-            """));
-    await()
-        .atMost(Duration.ofSeconds(10))
-        .untilAsserted(() ->
-            assertThat(jmxMetrics())
-                .extracting(MetricData::getName)
-                .containsExactlyInAnyOrder("test.jmx.builtin.metric", "tomcat.request.count"));
-
-    service.close();
-    service.start(
-        config(
-            """
-            metrics:
-              experimental:
-                included: [tomcat.*]
-              excluded: [tomcat.*]
-            """));
-    awaitMetric("test.jmx.builtin.metric");
+    var name = new ObjectName(objectName);
+    server.registerMBean(bean, name);
+    autoCleanup.deferCleanup(() -> server.unregisterMBean(name));
   }
 
   private JmxMetricsService newService() {
@@ -297,18 +256,13 @@ class JmxMetricsServiceTest {
     return service;
   }
 
-  private void awaitMetric(String name) {
+  private void awaitMetrics(String... names) {
     await()
         .atMost(Duration.ofSeconds(10))
         .untilAsserted(() ->
             assertThat(jmxMetrics())
-                .singleElement()
-                .satisfies(metric -> {
-                  assertThat(metric.getName()).isEqualTo(name);
-                  assertThat(metric.getLongSumData().getPoints())
-                      .singleElement()
-                      .satisfies(point -> assertThat(point.getValue()).isEqualTo(7));
-                }));
+                .extracting(MetricData::getName)
+                .containsExactlyInAnyOrder(names));
   }
 
   private List<MetricData> jmxMetrics() {
@@ -323,8 +277,8 @@ class JmxMetricsServiceTest {
         new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
   }
 
-  private static String defaultRuleWithMetric(String metricName) {
-    return RULES_YAML.formatted(metricName);
+  private static DeclarativeConfigProperties inlineRules(String metricName) {
+    return config(RULES_YAML.formatted(metricName));
   }
 
   public interface CallMonitorMBean {

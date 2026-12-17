@@ -39,7 +39,7 @@ import java.util.logging.Logger;
  *
  * <p>This class is not thread-safe. Its owner must serialize access to its lifecycle and state.
  */
-final class JmxMetricsService implements AutoCloseable {
+class JmxMetricsService implements AutoCloseable {
   private static final Logger logger = Logger.getLogger(JmxMetricsService.class.getName());
   private static final String INSTRUMENTATION_NAME = "jmx";
 

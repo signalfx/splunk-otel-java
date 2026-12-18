@@ -29,6 +29,7 @@ import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingSupervisor;
 import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.opamp.client.OpampClient;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.DeclarativeConfiguration;
+import io.opentelemetry.sdk.common.Clock;
 import java.io.ByteArrayInputStream;
 import java.util.Map;
 import java.util.Objects;
@@ -50,14 +51,32 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
   private final ProfilingSupervisor profilingSupervisor;
   private final SnapshotProfilingSupervisor snapshotProfilingSupervisor;
   private final EffectiveConfigReporter effectiveConfigReporter;
+  private final Throttler throttler;
 
-  public RemoteConfigProcessorImpl(
+  private ByteString lastAppliedConfigHash;
+
+  RemoteConfigProcessorImpl(
       ProfilingSupervisor profilingSupervisor,
       SnapshotProfilingSupervisor snapshotProfilingSupervisor,
-      EffectiveConfigReporter effectiveConfigReporter) {
+      EffectiveConfigReporter effectiveConfigReporter,
+      long throttlingIntervalMillis) {
+    this(
+        profilingSupervisor,
+        snapshotProfilingSupervisor,
+        effectiveConfigReporter,
+        new Throttler(throttlingIntervalMillis, Clock.getDefault()));
+  }
+
+  @VisibleForTesting
+  RemoteConfigProcessorImpl(
+      ProfilingSupervisor profilingSupervisor,
+      SnapshotProfilingSupervisor snapshotProfilingSupervisor,
+      EffectiveConfigReporter effectiveConfigReporter,
+      Throttler throttler) {
     this.profilingSupervisor = Objects.requireNonNull(profilingSupervisor);
     this.snapshotProfilingSupervisor = Objects.requireNonNull(snapshotProfilingSupervisor);
     this.effectiveConfigReporter = Objects.requireNonNull(effectiveConfigReporter);
+    this.throttler = Objects.requireNonNull(throttler);
   }
 
   public void applyConfig(AgentRemoteConfig remoteConfig, OpampClient opampClient) {
@@ -71,6 +90,19 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
               + REMOTE_CONFIG_FILE_NAME
               + "' file. Files provided: "
               + configMap.keySet());
+      return;
+    }
+
+    if (remoteConfig.config_hash.equals(lastAppliedConfigHash)) {
+      logger.fine("Received remote configuration was already applied");
+      reportRemoteConfigStatus(
+          remoteConfig.config_hash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
+      return;
+    }
+
+    if (!throttler.allowAttempt()) {
+      logger.info(
+          () -> "Skipping remote configuration " + remoteConfig.config_hash + " due to throttling");
       return;
     }
 
@@ -94,6 +126,7 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
       }
 
       // Confirm to the OpAMP Server that remote config has been applied.
+      lastAppliedConfigHash = remoteConfig.config_hash;
       reportRemoteConfigStatus(
           remoteConfig.config_hash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
 

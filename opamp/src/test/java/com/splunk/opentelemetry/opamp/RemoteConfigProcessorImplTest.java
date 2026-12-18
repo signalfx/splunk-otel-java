@@ -16,7 +16,9 @@
 
 package com.splunk.opentelemetry.opamp;
 
+import static com.splunk.opentelemetry.opamp.OpampClientConfiguration.DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -29,9 +31,12 @@ import com.splunk.opentelemetry.profiler.ProfilingSupervisor;
 import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingConfiguration;
 import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingSupervisor;
 import io.opentelemetry.opamp.client.OpampClient;
+import io.opentelemetry.sdk.testing.time.TestClock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import okio.ByteString;
 import opamp.proto.AgentConfigFile;
 import opamp.proto.AgentConfigMap;
@@ -49,6 +54,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 class RemoteConfigProcessorImplTest {
+  private static final String INVALID_REMOTE_CONFIG_YAML =
+      """
+      distribution:
+        splunk:
+          profiling: [
+      """;
+
   @Mock ProfilingSupervisor profilingSupervisor;
   @Mock SnapshotProfilingSupervisor snapshotProfilingSupervisor;
   @Mock EffectiveConfigReporter effectiveConfigReporter;
@@ -62,7 +74,10 @@ class RemoteConfigProcessorImplTest {
         SnapshotProfilingConfiguration.defaultConfiguration());
     handler =
         new RemoteConfigProcessorImpl(
-            profilingSupervisor, snapshotProfilingSupervisor, effectiveConfigReporter);
+            profilingSupervisor,
+            snapshotProfilingSupervisor,
+            effectiveConfigReporter,
+            DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS);
   }
 
   @AfterEach
@@ -117,15 +132,8 @@ class RemoteConfigProcessorImplTest {
   @Test
   void shouldReportErrorWhenRemoteConfigProcessingFailed() {
     // given
-    String remoteConfigYaml =
-        """
-            distribution:
-              splunk:
-                profiling:
-            INVALID YAML HERE
-        """;
     ByteString configHash = ByteString.encodeUtf8("test-config-hash");
-    AgentRemoteConfig remoteConfig = createRemoteConfig(configHash, remoteConfigYaml);
+    AgentRemoteConfig remoteConfig = createRemoteConfig(configHash, INVALID_REMOTE_CONFIG_YAML);
 
     // when
     handler.applyConfig(remoteConfig, opampClient);
@@ -391,6 +399,164 @@ class RemoteConfigProcessorImplTest {
       verifyNoInteractions(profilingSupervisor);
       verify(effectiveConfigReporter).reportEffectiveConfigIfChanged();
     }
+  }
+
+  @Test
+  void shouldApplyThrottledConfigWhenResentAfterInterval() {
+    // given
+    AgentRemoteConfig initialConfig =
+        createRemoteConfig(ByteString.encodeUtf8("initial"), "initial-config:");
+    ByteString updatedConfigHash = ByteString.encodeUtf8("updated");
+    AgentRemoteConfig updatedConfig =
+        createRemoteConfig(
+            updatedConfigHash,
+            """
+            distribution:
+              splunk:
+                profiling:
+                  always_on:
+                    cpu_profiler:
+            """);
+    long intervalMillis = 60000;
+    TestClock clock = TestClock.create();
+    RemoteConfigProcessorImpl processor =
+        new RemoteConfigProcessorImpl(
+            profilingSupervisor,
+            snapshotProfilingSupervisor,
+            effectiveConfigReporter,
+            new Throttler(intervalMillis, clock));
+    processor.applyConfig(initialConfig, opampClient);
+    clearInvocations(opampClient, effectiveConfigReporter);
+
+    // when an update arrives during the throttle interval
+    clock.advance(intervalMillis / 2, TimeUnit.MILLISECONDS);
+    processor.applyConfig(updatedConfig, opampClient);
+
+    // then
+    assertThat(ProfilerConfiguration.SUPPLIER.get().isEnabled()).isFalse();
+    verifyNoInteractions(opampClient, effectiveConfigReporter, profilingSupervisor);
+
+    // when the same update is resent after the interval
+    clock.advance(intervalMillis, TimeUnit.MILLISECONDS);
+    processor.applyConfig(updatedConfig, opampClient);
+
+    // then
+    assertThat(ProfilerConfiguration.SUPPLIER.get().isEnabled()).isTrue();
+    verify(profilingSupervisor).requestReinitializeProfiling();
+    RemoteConfigStatus status = getFinalReportedRemoteConfigStatus();
+    assertThat(status.last_remote_config_hash).isEqualTo(updatedConfigHash);
+    assertThat(status.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED);
+  }
+
+  @Test
+  void shouldThrottleDifferentHashWithUnchangedSplunkConfig() {
+    // given
+    ByteString firstHash = ByteString.encodeUtf8("first");
+    ByteString secondHash = ByteString.encodeUtf8("second");
+    AgentConfigFile remoteConfigFile =
+        new AgentConfigFile.Builder().body(ByteString.encodeUtf8("test-config:")).build();
+    AgentConfigFile otherConfigFile =
+        new AgentConfigFile.Builder().body(ByteString.encodeUtf8("metadata:")).build();
+
+    AgentRemoteConfig firstConfig =
+        createRemoteConfig(firstHash, Map.of("splunk.remote.config", remoteConfigFile));
+    AgentRemoteConfig secondConfigWithExtraFile =
+        createRemoteConfig(
+            secondHash,
+            Map.of("splunk.remote.config", remoteConfigFile, "other.config", otherConfigFile));
+
+    RemoteConfigProcessorImpl processor =
+        new RemoteConfigProcessorImpl(
+            profilingSupervisor,
+            snapshotProfilingSupervisor,
+            effectiveConfigReporter,
+            new Throttler(60000, TestClock.create()));
+    processor.applyConfig(firstConfig, opampClient);
+    clearInvocations(opampClient, effectiveConfigReporter);
+
+    // when
+    processor.applyConfig(secondConfigWithExtraFile, opampClient);
+
+    // then
+    verifyNoInteractions(opampClient, effectiveConfigReporter);
+  }
+
+  @Test
+  void shouldApplyNewConfigImmediatelyAfterResendOfAppliedConfig() {
+    // given
+    ByteString initialConfigHash = ByteString.encodeUtf8("initial");
+    AgentRemoteConfig initialConfig = createRemoteConfig(initialConfigHash, "initial-config:");
+    ByteString updatedConfigHash = ByteString.encodeUtf8("updated");
+    AgentRemoteConfig updatedConfig = createRemoteConfig(updatedConfigHash, "updated-config:");
+
+    long intervalMillis = 60000;
+    TestClock clock = TestClock.create();
+    RemoteConfigProcessorImpl processor =
+        new RemoteConfigProcessorImpl(
+            profilingSupervisor,
+            snapshotProfilingSupervisor,
+            effectiveConfigReporter,
+            new Throttler(intervalMillis, clock));
+
+    processor.applyConfig(initialConfig, opampClient);
+    clearInvocations(opampClient);
+    clock.advance(intervalMillis + 1, TimeUnit.MILLISECONDS);
+
+    // when the applied config is resent after the interval
+    processor.applyConfig(initialConfig, opampClient);
+
+    // then
+    verify(opampClient)
+        .setRemoteConfigStatus(
+            new RemoteConfigStatus.Builder()
+                .last_remote_config_hash(initialConfigHash)
+                .status(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED)
+                .build());
+    verifyNoMoreInteractions(opampClient);
+    clearInvocations(opampClient);
+
+    // when a new config arrives immediately after the resend
+    processor.applyConfig(updatedConfig, opampClient);
+
+    // then
+    RemoteConfigStatus status = getFinalReportedRemoteConfigStatus();
+    assertThat(status.last_remote_config_hash).isEqualTo(updatedConfigHash);
+    assertThat(status.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED);
+  }
+
+  @Test
+  void shouldThrottleUpdateAfterFirstRemoteConfigFailsToParse() {
+    // given
+    String validConfigYaml =
+        """
+        distribution:
+          splunk:
+            profiling:
+              callgraphs: {}
+        """;
+    AgentRemoteConfig invalidConfig =
+        createRemoteConfig(ByteString.encodeUtf8("invalid"), INVALID_REMOTE_CONFIG_YAML);
+    AgentRemoteConfig validConfig =
+        createRemoteConfig(ByteString.encodeUtf8("valid"), validConfigYaml);
+
+    TestClock clock = TestClock.create(Instant.EPOCH);
+    RemoteConfigProcessorImpl processor =
+        new RemoteConfigProcessorImpl(
+            profilingSupervisor,
+            snapshotProfilingSupervisor,
+            effectiveConfigReporter,
+            new Throttler(60000, clock));
+
+    processor.applyConfig(invalidConfig, opampClient);
+    clearInvocations(opampClient, effectiveConfigReporter);
+
+    // when
+    clock.advance(1, TimeUnit.SECONDS);
+    processor.applyConfig(validConfig, opampClient);
+
+    // then
+    verifyNoInteractions(
+        opampClient, effectiveConfigReporter, profilingSupervisor, snapshotProfilingSupervisor);
   }
 
   private RemoteConfigStatus getInitialReportedRemoteConfigStatus() {

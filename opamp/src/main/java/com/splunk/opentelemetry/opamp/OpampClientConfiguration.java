@@ -17,10 +17,14 @@
 package com.splunk.opentelemetry.opamp;
 
 public class OpampClientConfiguration {
+  static final long DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS = 60000;
+
   private boolean enabled;
   private String endpoint;
   private long pollingInterval;
   private boolean remoteConfigurationEnabled;
+  private long remoteConfigurationThrottleInterval =
+      DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS;
 
   private OpampClientConfiguration() {}
 
@@ -44,6 +48,11 @@ public class OpampClientConfiguration {
     return remoteConfigurationEnabled;
   }
 
+  /** Returns the remote configuration throttle interval in milliseconds. */
+  public long getRemoteConfigurationThrottleInterval() {
+    return remoteConfigurationThrottleInterval;
+  }
+
   @Override
   public String toString() {
     return "OpampClientConfiguration{"
@@ -58,6 +67,8 @@ public class OpampClientConfiguration {
         + '\''
         + ", remoteConfigurationEnabled="
         + remoteConfigurationEnabled
+        + ", remoteConfigurationThrottleInterval="
+        + remoteConfigurationThrottleInterval
         + '}';
   }
 
@@ -83,6 +94,15 @@ public class OpampClientConfiguration {
 
     public Builder withRemoteConfigurationEnabled(boolean remoteConfigurationEnabled) {
       configuredInstance.remoteConfigurationEnabled = remoteConfigurationEnabled;
+      return this;
+    }
+
+    public Builder withRemoteConfigurationThrottleInterval(long intervalMillis) {
+      if (intervalMillis < 0) {
+        throw new IllegalArgumentException(
+            "OpAMP remote configuration throttle interval must be non-negative");
+      }
+      configuredInstance.remoteConfigurationThrottleInterval = intervalMillis;
       return this;
     }
 

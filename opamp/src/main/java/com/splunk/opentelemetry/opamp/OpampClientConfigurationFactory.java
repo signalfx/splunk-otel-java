@@ -16,6 +16,7 @@
 
 package com.splunk.opentelemetry.opamp;
 
+import static com.splunk.opentelemetry.opamp.OpampClientConfiguration.DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS;
 import static io.opentelemetry.api.config.DeclarativeConfigProperties.empty;
 import static io.opentelemetry.opamp.client.internal.request.service.HttpRequestService.DEFAULT_DELAY_BETWEEN_REQUESTS;
 
@@ -46,13 +47,17 @@ public class OpampClientConfigurationFactory {
     OpampClientConfiguration.Builder builder = OpampClientConfiguration.builder();
     if (opampProperties != null) {
       DeclarativeConfigProperties features = opampProperties.getStructured("features", empty());
+      DeclarativeConfigProperties remoteConfig = features.getStructured("remote_config", empty());
       builder.withEnabled(true);
       builder
           .withEndpoint(opampProperties.getString("endpoint"))
           .withPollingInterval(
               opampProperties.getLong(
                   "polling_interval", DEFAULT_DELAY_BETWEEN_REQUESTS.getNextDelay().toMillis()))
-          .withRemoteConfigurationEnabled(features.getPropertyKeys().contains("remote_config"));
+          .withRemoteConfigurationEnabled(features.getPropertyKeys().contains("remote_config"))
+          .withRemoteConfigurationThrottleInterval(
+              remoteConfig.getLong(
+                  "throttle_interval", DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS));
     }
 
     return builder.build();
@@ -67,6 +72,10 @@ public class OpampClientConfigurationFactory {
                 "splunk.opamp.polling.interval",
                 DEFAULT_DELAY_BETWEEN_REQUESTS.getNextDelay().toMillis()))
         .withRemoteConfigurationEnabled(config.getBoolean("splunk.opamp.remote.config", false))
+        .withRemoteConfigurationThrottleInterval(
+            config.getLong(
+                "splunk.opamp.remote.config.throttle.interval",
+                DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS))
         .build();
   }
 }

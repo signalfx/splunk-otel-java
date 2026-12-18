@@ -18,7 +18,7 @@ package com.splunk.opentelemetry.profiler;
 
 import com.google.auto.service.AutoService;
 import com.splunk.opentelemetry.profiler.util.DeclarativeConfigPropertiesUtil;
-import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
+import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.sdk.autoconfigure.AutoConfigureUtil;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.DeclarativeConfigurationCustomizer;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.DeclarativeConfigurationCustomizerProvider;

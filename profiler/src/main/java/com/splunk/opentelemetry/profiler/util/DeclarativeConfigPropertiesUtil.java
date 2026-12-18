@@ -16,7 +16,7 @@
 
 package com.splunk.opentelemetry.profiler.util;
 
-import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
+import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.YamlDeclarativeConfigProperties;
 import java.util.Collections;
 import java.util.Map;

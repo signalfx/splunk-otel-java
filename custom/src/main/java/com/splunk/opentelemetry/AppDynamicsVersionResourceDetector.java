@@ -21,8 +21,8 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import com.google.auto.service.AutoService;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
-import io.opentelemetry.api.incubator.config.DeclarativeConfigProperties;
-import io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider;
+import io.opentelemetry.api.config.DeclarativeConfigProperties;
+import io.opentelemetry.sdk.autoconfigure.spi.declarativeconfig.ComponentProvider;
 import io.opentelemetry.sdk.resources.Resource;
 
 @AutoService(ComponentProvider.class)

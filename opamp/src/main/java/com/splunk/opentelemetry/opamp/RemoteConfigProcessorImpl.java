@@ -16,7 +16,6 @@
 
 package com.splunk.opentelemetry.opamp;
 
-import static com.splunk.opentelemetry.opamp.OpampClientConfiguration.DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS;
 import static io.opentelemetry.api.config.DeclarativeConfigProperties.empty;
 
 import com.google.common.annotations.VisibleForTesting;
@@ -34,7 +33,6 @@ import io.opentelemetry.sdk.common.Clock;
 import java.io.ByteArrayInputStream;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import okio.ByteString;
@@ -53,22 +51,9 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
   private final ProfilingSupervisor profilingSupervisor;
   private final SnapshotProfilingSupervisor snapshotProfilingSupervisor;
   private final EffectiveConfigReporter effectiveConfigReporter;
-  private final long remoteConfigurationThrottlingInterval;
-  private final Clock clock;
+  private final Throttler throttler;
 
   private ByteString lastAppliedConfigHash;
-  private long lastRemoteConfigReceiptNanos;
-
-  public RemoteConfigProcessorImpl(
-      ProfilingSupervisor profilingSupervisor,
-      SnapshotProfilingSupervisor snapshotProfilingSupervisor,
-      EffectiveConfigReporter effectiveConfigReporter) {
-    this(
-        profilingSupervisor,
-        snapshotProfilingSupervisor,
-        effectiveConfigReporter,
-        DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS);
-  }
 
   RemoteConfigProcessorImpl(
       ProfilingSupervisor profilingSupervisor,
@@ -79,8 +64,7 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
         profilingSupervisor,
         snapshotProfilingSupervisor,
         effectiveConfigReporter,
-        throttlingIntervalMillis,
-        Clock.getDefault());
+        new Throttler(throttlingIntervalMillis, Clock.getDefault()));
   }
 
   @VisibleForTesting
@@ -88,18 +72,15 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
       ProfilingSupervisor profilingSupervisor,
       SnapshotProfilingSupervisor snapshotProfilingSupervisor,
       EffectiveConfigReporter effectiveConfigReporter,
-      long throttlingIntervalMillis,
-      Clock clock) {
+      Throttler throttler) {
     this.profilingSupervisor = Objects.requireNonNull(profilingSupervisor);
     this.snapshotProfilingSupervisor = Objects.requireNonNull(snapshotProfilingSupervisor);
     this.effectiveConfigReporter = Objects.requireNonNull(effectiveConfigReporter);
-    this.remoteConfigurationThrottlingInterval = throttlingIntervalMillis;
-    this.clock = Objects.requireNonNull(clock);
+    this.throttler = Objects.requireNonNull(throttler);
   }
 
   public void applyConfig(AgentRemoteConfig remoteConfig, OpampClient opampClient) {
     Objects.requireNonNull(opampClient);
-    long receiptTimeNanos = clock.nanoTime();
 
     Map<String, AgentConfigFile> configMap = remoteConfig.config.config_map;
     AgentConfigFile configFile = configMap.get(REMOTE_CONFIG_FILE_NAME);
@@ -119,12 +100,11 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
       return;
     }
 
-    if (shouldThrottleRemoteConfig(receiptTimeNanos)) {
+    if (!throttler.allowAttempt()) {
       logger.info(
           () -> "Skipping remote configuration " + remoteConfig.config_hash + " due to throttling");
       return;
     }
-    lastRemoteConfigReceiptNanos = receiptTimeNanos;
 
     try {
       reportRemoteConfigStatus(
@@ -158,15 +138,6 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
 
     // Report the current state; supervisors report again when asynchronous commands complete.
     effectiveConfigReporter.reportEffectiveConfigIfChanged();
-  }
-
-  private boolean shouldThrottleRemoteConfig(long receiptTimeNanos) {
-    if (lastRemoteConfigReceiptNanos == 0 || remoteConfigurationThrottlingInterval == 0) {
-      return false;
-    }
-    long elapsedMillis =
-        TimeUnit.NANOSECONDS.toMillis(receiptTimeNanos - lastRemoteConfigReceiptNanos);
-    return elapsedMillis < remoteConfigurationThrottlingInterval;
   }
 
   private void applyAlwaysOnProfilingConfiguration(

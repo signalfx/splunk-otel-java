@@ -51,7 +51,21 @@ dependencies {
 
   implementation("com.diffplug.spotless:spotless-plugin-gradle:8.12.0")
   implementation("io.opentelemetry.instrumentation:gradle-plugins:2.33.0-alpha")
+  implementation("org.spdx:spdx-gradle-plugin:0.12.0")
+  // Keep aligned with the SPDX plugin's runtime dependencies.
+  implementation("org.spdx:spdx-jackson-store:2.0.6")
+  implementation("org.spdx:java-spdx-library:2.0.4")
+  testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
+  testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
 
   // keep these versions in sync with settings.gradle.kts
-  implementation("com.gradleup.shadow:shadow-gradle-plugin:9.6.1")
+  implementation("com.gradleup.shadow:shadow-gradle-plugin:9.6.1") {
+    // SPDX uses the Maven 3 resolver; newer Plexus versions require the Maven 4 API.
+    exclude("org.codehaus.plexus", "plexus-utils")
+    exclude("org.codehaus.plexus", "plexus-xml")
+  }
+}
+
+tasks.test {
+  useJUnitPlatform()
 }

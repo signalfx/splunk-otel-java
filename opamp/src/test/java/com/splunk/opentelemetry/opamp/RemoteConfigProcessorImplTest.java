@@ -400,43 +400,47 @@ class RemoteConfigProcessorImplTest {
   }
 
   @Test
-  void shouldAcknowledgeUnchangedConfigContentWithDifferentHash() {
+  void shouldThrottleDifferentHashWithUnchangedSplunkConfig() {
     // given
-    String remoteConfigYaml =
-        """
-        distribution:
-          splunk:
-            profiling:
-              callgraphs:
-                sampling_interval: 10
-        """;
-    String otherConfigYaml =
-        """
-        metadata:
-          environment: test
-        """;
+    String remoteConfigYaml = "test-config:";
     ByteString firstHash = ByteString.encodeUtf8("first");
     ByteString secondHash = ByteString.encodeUtf8("second");
     AgentConfigFile remoteConfigFile =
         new AgentConfigFile.Builder().body(ByteString.encodeUtf8(remoteConfigYaml)).build();
     AgentConfigFile otherConfigFile =
-        new AgentConfigFile.Builder().body(ByteString.encodeUtf8(otherConfigYaml)).build();
+        new AgentConfigFile.Builder().body(ByteString.encodeUtf8("metadata:")).build();
 
-    AgentRemoteConfig firstConfig = createRemoteConfig(firstHash, remoteConfigYaml);
+    AgentRemoteConfig firstConfig =
+        createRemoteConfig(firstHash, Map.of("splunk.remote.config", remoteConfigFile));
     AgentRemoteConfig secondConfigWithExtraFile =
         createRemoteConfig(
             secondHash,
             Map.of("splunk.remote.config", remoteConfigFile, "other.config", otherConfigFile));
 
+    long intervalMillis = 60000;
+    TestClock clock = TestClock.create();
+    RemoteConfigProcessorImpl processor =
+        new RemoteConfigProcessorImpl(
+            profilingSupervisor,
+            snapshotProfilingSupervisor,
+            effectiveConfigReporter,
+            intervalMillis,
+            clock);
+    processor.applyConfig(firstConfig, opampClient);
+    clearInvocations(opampClient, effectiveConfigReporter);
+
     // when
-    handler.applyConfig(firstConfig, opampClient);
-    handler.applyConfig(secondConfigWithExtraFile, opampClient);
+    processor.applyConfig(secondConfigWithExtraFile, opampClient);
 
     // then
-    ArgumentCaptor<RemoteConfigStatus> statusCaptor =
-        ArgumentCaptor.forClass(RemoteConfigStatus.class);
-    verify(opampClient, times(3)).setRemoteConfigStatus(statusCaptor.capture());
-    RemoteConfigStatus status = statusCaptor.getValue();
+    verifyNoInteractions(opampClient, effectiveConfigReporter);
+
+    // when the throttle interval ends
+    clock.advance(intervalMillis, TimeUnit.MILLISECONDS);
+    processor.applyConfig(secondConfigWithExtraFile, opampClient);
+
+    // then
+    RemoteConfigStatus status = getFinalReportedRemoteConfigStatus();
     assertThat(status.last_remote_config_hash).isEqualTo(secondHash);
     assertThat(status.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED);
     assertThat(status.error_message).isEmpty();

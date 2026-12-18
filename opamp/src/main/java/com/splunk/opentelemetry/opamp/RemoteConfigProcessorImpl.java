@@ -56,7 +56,7 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
   private final long remoteConfigurationThrottlingInterval;
   private final Clock clock;
 
-  private ByteString lastAppliedConfigBody;
+  private ByteString lastAppliedConfigHash;
   private long lastRemoteConfigReceiptNanos;
 
   public RemoteConfigProcessorImpl(
@@ -112,7 +112,7 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
       return;
     }
 
-    if (configFile.body.equals(lastAppliedConfigBody)) {
+    if (remoteConfig.config_hash.equals(lastAppliedConfigHash)) {
       logger.fine("Received remote configuration was already applied");
       reportRemoteConfigStatus(
           remoteConfig.config_hash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
@@ -146,7 +146,7 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
       }
 
       // Confirm to the OpAMP Server that remote config has been applied.
-      lastAppliedConfigBody = configFile.body;
+      lastAppliedConfigHash = remoteConfig.config_hash;
       reportRemoteConfigStatus(
           remoteConfig.config_hash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
 

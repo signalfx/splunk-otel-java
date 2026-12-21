@@ -31,6 +31,7 @@ dependencies {
   testImplementation("io.opentelemetry.javaagent:opentelemetry-javaagent-extension-api")
   testImplementation("io.opentelemetry.javaagent:opentelemetry-testing-common")
   testImplementation("org.snakeyaml:snakeyaml-engine")
+  testRuntimeOnly("io.opentelemetry.instrumentation:opentelemetry-jmx-metrics")
 }
 
 tasks {

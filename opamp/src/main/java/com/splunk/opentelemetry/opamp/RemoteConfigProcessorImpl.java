@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.annotation.Nullable;
 import okio.ByteString;
 import opamp.proto.AgentConfigFile;
 import opamp.proto.AgentRemoteConfig;
@@ -121,8 +122,8 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
 
       // Update profiler configuration only when profiling node exists
       if (distributionRemoteConfigProperties.getPropertyKeys().contains(PROFILING_NODE_NAME)) {
-        applyAlwaysOnProfilingConfiguration(distributionRemoteConfigProperties);
-        applySnapshotProfilingConfiguration(distributionRemoteConfigProperties);
+        applyProfilingConfiguration(
+            distributionRemoteConfigProperties.getStructured(PROFILING_NODE_NAME, empty()));
       }
 
       // Confirm to the OpAMP Server that remote config has been applied.
@@ -140,14 +141,28 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
     effectiveConfigReporter.reportEffectiveConfigIfChanged();
   }
 
-  private void applyAlwaysOnProfilingConfiguration(
-      DeclarativeConfigProperties distributionRemoteConfigProperties) {
-    DeclarativeConfigProperties profilingConfig =
-        distributionRemoteConfigProperties.getStructured(PROFILING_NODE_NAME, empty());
+  private void applyProfilingConfiguration(DeclarativeConfigProperties profilingConfig) {
+    // Prepare both updates first so a validation failure preserves the last applied configuration.
+    ProfilerConfiguration alwaysOnUpdate = prepareAlwaysOnProfilingUpdate(profilingConfig);
+    SnapshotProfilingConfiguration snapshotUpdate = prepareSnapshotProfilingUpdate(profilingConfig);
+
+    if (alwaysOnUpdate != null) {
+      ProfilerConfiguration.SUPPLIER.configure(alwaysOnUpdate);
+      profilingSupervisor.requestReinitializeProfiling();
+    }
+    if (snapshotUpdate != null) {
+      SnapshotProfilingConfiguration.SUPPLIER.configure(snapshotUpdate);
+      snapshotProfilingSupervisor.requestReinitializeProfiling();
+    }
+  }
+
+  @Nullable
+  private static ProfilerConfiguration prepareAlwaysOnProfilingUpdate(
+      DeclarativeConfigProperties profilingConfig) {
     if (!profilingConfig.getPropertyKeys().contains(ALWAYS_ON_NODE_NAME)) {
       // Always On Profiling is managed by profiling.always_on.cpu_profiler node so if parent
       // node is missing then there is nothing to do.
-      return;
+      return null;
     }
 
     ProfilerConfiguration receivedConfiguration =
@@ -162,17 +177,14 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
             .setMemoryEnabled(receivedConfiguration.getMemoryEnabled())
             .build();
 
-    if (!currentConfiguration.equals(updatedConfiguration)) {
-      ProfilerConfiguration.SUPPLIER.configure(updatedConfiguration);
-      profilingSupervisor.requestReinitializeProfiling();
-    }
+    return currentConfiguration.equals(updatedConfiguration) ? null : updatedConfiguration;
   }
 
-  private void applySnapshotProfilingConfiguration(
-      DeclarativeConfigProperties distributionRemoteConfigProperties) {
+  @Nullable
+  private static SnapshotProfilingConfiguration prepareSnapshotProfilingUpdate(
+      DeclarativeConfigProperties profilingConfig) {
     SnapshotProfilingConfiguration receivedConfiguration =
-        SnapshotProfilingDeclarativeConfigurationFactory.create(
-            distributionRemoteConfigProperties.getStructured(PROFILING_NODE_NAME, empty()));
+        SnapshotProfilingDeclarativeConfigurationFactory.create(profilingConfig);
 
     SnapshotProfilingConfiguration currentConfiguration =
         SnapshotProfilingConfiguration.SUPPLIER.get();
@@ -185,10 +197,7 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
             .setLocksEnabled(receivedConfiguration.getLocksEnabled())
             .build();
 
-    if (!currentConfiguration.equals(updatedConfiguration)) {
-      SnapshotProfilingConfiguration.SUPPLIER.configure(updatedConfiguration);
-      snapshotProfilingSupervisor.requestReinitializeProfiling();
-    }
+    return currentConfiguration.equals(updatedConfiguration) ? null : updatedConfiguration;
   }
 
   @VisibleForTesting

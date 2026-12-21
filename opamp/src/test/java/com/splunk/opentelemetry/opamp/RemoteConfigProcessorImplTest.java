@@ -18,7 +18,9 @@ package com.splunk.opentelemetry.opamp;
 
 import static com.splunk.opentelemetry.opamp.OpampClientConfiguration.DEFAULT_REMOTE_CONFIGURATION_THROTTLE_INTERVAL_MILLIS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -29,6 +31,7 @@ import com.splunk.opentelemetry.opamp.effectiveconfig.EffectiveConfigReporter;
 import com.splunk.opentelemetry.profiler.ProfilerConfiguration;
 import com.splunk.opentelemetry.profiler.ProfilingSupervisor;
 import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingConfiguration;
+import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingDeclarativeConfigurationFactory;
 import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingSupervisor;
 import io.opentelemetry.opamp.client.OpampClient;
 import io.opentelemetry.sdk.testing.time.TestClock;
@@ -50,6 +53,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -148,6 +152,62 @@ class RemoteConfigProcessorImplTest {
         .isEqualTo(10000);
     verifyNoInteractions(profilingSupervisor, snapshotProfilingSupervisor);
     verify(effectiveConfigReporter).reportEffectiveConfigIfChanged();
+  }
+
+  @Test
+  void shouldRetainAppliedConfigWhenSnapshotPreparationFails() {
+    String configYaml =
+        """
+        distribution:
+          splunk:
+            profiling:
+              always_on:
+                cpu_profiler:
+                  sampling_interval: %d
+              callgraphs:
+                sampling_interval: %d
+        """;
+    ByteString initialHash = ByteString.encodeUtf8("initial");
+    AgentRemoteConfig initialConfig =
+        createRemoteConfig(initialHash, configYaml.formatted(100, 20));
+    ByteString updatedHash = ByteString.encodeUtf8("updated");
+    AgentRemoteConfig updatedConfig =
+        createRemoteConfig(updatedHash, configYaml.formatted(200, 30));
+    RemoteConfigProcessorImpl processor =
+        new RemoteConfigProcessorImpl(
+            profilingSupervisor, snapshotProfilingSupervisor, effectiveConfigReporter, 0);
+
+    processor.applyConfig(initialConfig, opampClient);
+    ProfilerConfiguration initialProfilerConfig = ProfilerConfiguration.SUPPLIER.get();
+    SnapshotProfilingConfiguration initialSnapshotConfig =
+        SnapshotProfilingConfiguration.SUPPLIER.get();
+    clearInvocations(opampClient, profilingSupervisor, snapshotProfilingSupervisor);
+
+    try (MockedStatic<SnapshotProfilingDeclarativeConfigurationFactory> snapshotFactory =
+        mockStatic(SnapshotProfilingDeclarativeConfigurationFactory.class)) {
+      snapshotFactory
+          .when(() -> SnapshotProfilingDeclarativeConfigurationFactory.create(any()))
+          .thenThrow(new IllegalArgumentException("Invalid snapshot configuration"));
+      processor.applyConfig(updatedConfig, opampClient);
+    }
+
+    RemoteConfigStatus status = getFinalReportedRemoteConfigStatus();
+    assertThat(status.last_remote_config_hash).isEqualTo(updatedHash);
+    assertThat(status.status).isEqualTo(RemoteConfigStatuses.RemoteConfigStatuses_FAILED);
+    assertThat(status.error_message).contains("Invalid snapshot configuration");
+    assertThat(ProfilerConfiguration.SUPPLIER.get()).isSameAs(initialProfilerConfig);
+    assertThat(SnapshotProfilingConfiguration.SUPPLIER.get()).isSameAs(initialSnapshotConfig);
+    verifyNoInteractions(profilingSupervisor, snapshotProfilingSupervisor);
+
+    clearInvocations(opampClient);
+    processor.applyConfig(initialConfig, opampClient);
+    verify(opampClient)
+        .setRemoteConfigStatus(
+            new RemoteConfigStatus.Builder()
+                .last_remote_config_hash(initialHash)
+                .status(RemoteConfigStatuses.RemoteConfigStatuses_APPLIED)
+                .build());
+    verifyNoMoreInteractions(opampClient);
   }
 
   @Test

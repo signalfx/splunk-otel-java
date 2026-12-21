@@ -1,7 +1,7 @@
 
 # splunk-otel-javaagent
 ## Dependency License Report
-_2026-12-14 10:38:47 EET_
+_2026-12-19 10:38:02 UTC_
 ## Apache License, Version 2.0
 
 **1** **Group:** `com.squareup.okhttp3` **Name:** `okhttp` **Version:** `5.5.1` 
@@ -126,7 +126,7 @@ _2026-12-14 10:38:47 EET_
 
 ## The 3-Clause BSD License
 
-**28** **Group:** `com.google.protobuf` **Name:** `protobuf-java` **Version:** `4.37.0` 
+**28** **Group:** `com.google.protobuf` **Name:** `protobuf-java` **Version:** `4.37.1` 
 > - **Manifest Project URL**: [https://developers.google.com/protocol-buffers/](https://developers.google.com/protocol-buffers/)
 > - **Manifest License**: [https://opensource.org/licenses/BSD-3-Clause](The 3-Clause BSD License)
 > - **POM License**: The 3-Clause BSD License - [https://opensource.org/licenses/BSD-3-Clause](https://opensource.org/licenses/BSD-3-Clause)

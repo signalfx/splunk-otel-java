@@ -2,7 +2,7 @@ plugins {
   `java-platform`
 }
 
-val otelVersion = "1.69.0"
+val otelVersion = "1.69.1"
 val otelAlphaVersion = otelVersion.replaceFirst("(-SNAPSHOT)?$".toRegex(), "-alpha$1")
 val otelInstrumentationVersion = "3.0.0-SNAPSHOT"
 val otelInstrumentationAlphaVersion =  otelInstrumentationVersion.replaceFirst("(-SNAPSHOT)?$".toRegex(), "-alpha$1")
@@ -11,7 +11,7 @@ val otelContribAlphaVersion = "1.62.0-alpha"
 val autoValueVersion = "1.11.1"
 val dockerJavaVersion = "3.7.1"
 val mockitoVersion = "5.25.0"
-val protobufVersion = "4.37.0"
+val protobufVersion = "4.37.1"
 val slf4jVersion = "2.0.20"
 
 // instrumentation version is used to compute Implementation-Version manifest attribute

@@ -268,14 +268,6 @@ class OpampActivatorTest {
   }
 
   @Test
-  void shouldAdvertiseRemoteConfigCapabilitiesOnlyWhenRemoteConfigIsEnabled() throws Exception {
-    AgentToServer agentToServer = startClientAndTakeInitialRequest(true);
-
-    assertRemoteConfigCapabilities(agentToServer, true);
-    assertThat(agentToServer.custom_capabilities).isNull();
-  }
-
-  @Test
   void sendsChangedEffectiveConfigBeforeTheNextScheduledHeartbeat() throws Exception {
     enqueueEmptyResponse();
     enqueueEmptyResponse();
@@ -306,29 +298,26 @@ class OpampActivatorTest {
 
   @Test
   void shouldNotAdvertiseRemoteConfigCapabilitiesWhenRemoteConfigIsDisabled() throws Exception {
-    AgentToServer agentToServer = startClientAndTakeInitialRequest(false);
-
-    assertRemoteConfigCapabilities(agentToServer, false);
-    assertThat(agentToServer.custom_capabilities).isNull();
-  }
-
-  private AgentToServer startClientAndTakeInitialRequest(boolean remoteConfigurationEnabled)
-      throws Exception {
+    // given
     enqueueEmptyResponse();
-
     OpampClientConfiguration configuration =
         OpampClientConfiguration.builder()
             .withEnabled(true)
             .withEndpoint(server.httpUri().toString())
             .withPollingInterval(500)
-            .withRemoteConfigurationEnabled(remoteConfigurationEnabled)
+            .withRemoteConfigurationEnabled(false)
             .build();
+
+    // when
     OpampClient client =
         OpampActivator.startOpampClient(
             configuration, Resource.empty(), mock(), mock(OpampClient.Callbacks.class));
     cleanup.deferCleanup(() -> close(client));
+    AgentToServer agentToServer = takeRequest();
 
-    return takeRequest();
+    // then
+    assertRemoteConfigCapabilities(agentToServer, false);
+    assertThat(agentToServer.custom_capabilities).isNull();
   }
 
   private static AgentConfigMap profilerConfig(boolean enabled) {

@@ -125,7 +125,8 @@ public class OpampActivator implements AgentListener {
       return new RemoteConfigProcessorImpl(
           ProfilingSupervisor.SUPPLIER.get(),
           SnapshotProfilingSupervisor.SUPPLIER.get(),
-          effectiveConfigReporter);
+          effectiveConfigReporter,
+          opampClientConfiguration.getRemoteConfigurationThrottleInterval());
     }
     return RemoteConfigProcessor.NOOP;
   }

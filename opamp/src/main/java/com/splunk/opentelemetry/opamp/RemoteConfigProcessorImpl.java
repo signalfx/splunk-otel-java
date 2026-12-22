@@ -29,11 +29,13 @@ import com.splunk.opentelemetry.profiler.snapshot.SnapshotProfilingSupervisor;
 import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.opamp.client.OpampClient;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.DeclarativeConfiguration;
+import io.opentelemetry.sdk.common.Clock;
 import java.io.ByteArrayInputStream;
 import java.util.Map;
 import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.annotation.Nullable;
 import okio.ByteString;
 import opamp.proto.AgentConfigFile;
 import opamp.proto.AgentRemoteConfig;
@@ -50,14 +52,32 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
   private final ProfilingSupervisor profilingSupervisor;
   private final SnapshotProfilingSupervisor snapshotProfilingSupervisor;
   private final EffectiveConfigReporter effectiveConfigReporter;
+  private final Throttler throttler;
 
-  public RemoteConfigProcessorImpl(
+  private ByteString lastAppliedConfigHash;
+
+  RemoteConfigProcessorImpl(
       ProfilingSupervisor profilingSupervisor,
       SnapshotProfilingSupervisor snapshotProfilingSupervisor,
-      EffectiveConfigReporter effectiveConfigReporter) {
+      EffectiveConfigReporter effectiveConfigReporter,
+      long throttlingIntervalMillis) {
+    this(
+        profilingSupervisor,
+        snapshotProfilingSupervisor,
+        effectiveConfigReporter,
+        new Throttler(throttlingIntervalMillis, Clock.getDefault()));
+  }
+
+  @VisibleForTesting
+  RemoteConfigProcessorImpl(
+      ProfilingSupervisor profilingSupervisor,
+      SnapshotProfilingSupervisor snapshotProfilingSupervisor,
+      EffectiveConfigReporter effectiveConfigReporter,
+      Throttler throttler) {
     this.profilingSupervisor = Objects.requireNonNull(profilingSupervisor);
     this.snapshotProfilingSupervisor = Objects.requireNonNull(snapshotProfilingSupervisor);
     this.effectiveConfigReporter = Objects.requireNonNull(effectiveConfigReporter);
+    this.throttler = Objects.requireNonNull(throttler);
   }
 
   public void applyConfig(AgentRemoteConfig remoteConfig, OpampClient opampClient) {
@@ -71,6 +91,19 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
               + REMOTE_CONFIG_FILE_NAME
               + "' file. Files provided: "
               + configMap.keySet());
+      return;
+    }
+
+    if (remoteConfig.config_hash.equals(lastAppliedConfigHash)) {
+      logger.fine("Received remote configuration was already applied");
+      reportRemoteConfigStatus(
+          remoteConfig.config_hash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
+      return;
+    }
+
+    if (!throttler.allowAttempt()) {
+      logger.info(
+          () -> "Skipping remote configuration " + remoteConfig.config_hash + " due to throttling");
       return;
     }
 
@@ -89,11 +122,12 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
 
       // Update profiler configuration only when profiling node exists
       if (distributionRemoteConfigProperties.getPropertyKeys().contains(PROFILING_NODE_NAME)) {
-        applyAlwaysOnProfilingConfiguration(distributionRemoteConfigProperties);
-        applySnapshotProfilingConfiguration(distributionRemoteConfigProperties);
+        applyProfilingConfiguration(
+            distributionRemoteConfigProperties.getStructured(PROFILING_NODE_NAME, empty()));
       }
 
       // Confirm to the OpAMP Server that remote config has been applied.
+      lastAppliedConfigHash = remoteConfig.config_hash;
       reportRemoteConfigStatus(
           remoteConfig.config_hash, RemoteConfigStatuses.RemoteConfigStatuses_APPLIED, opampClient);
 
@@ -107,14 +141,28 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
     effectiveConfigReporter.reportEffectiveConfigIfChanged();
   }
 
-  private void applyAlwaysOnProfilingConfiguration(
-      DeclarativeConfigProperties distributionRemoteConfigProperties) {
-    DeclarativeConfigProperties profilingConfig =
-        distributionRemoteConfigProperties.getStructured(PROFILING_NODE_NAME, empty());
+  private void applyProfilingConfiguration(DeclarativeConfigProperties profilingConfig) {
+    // Prepare both updates first so a validation failure preserves the last applied configuration.
+    ProfilerConfiguration alwaysOnUpdate = prepareAlwaysOnProfilingUpdate(profilingConfig);
+    SnapshotProfilingConfiguration snapshotUpdate = prepareSnapshotProfilingUpdate(profilingConfig);
+
+    if (alwaysOnUpdate != null) {
+      ProfilerConfiguration.SUPPLIER.configure(alwaysOnUpdate);
+      profilingSupervisor.requestReinitializeProfiling();
+    }
+    if (snapshotUpdate != null) {
+      SnapshotProfilingConfiguration.SUPPLIER.configure(snapshotUpdate);
+      snapshotProfilingSupervisor.requestReinitializeProfiling();
+    }
+  }
+
+  @Nullable
+  private static ProfilerConfiguration prepareAlwaysOnProfilingUpdate(
+      DeclarativeConfigProperties profilingConfig) {
     if (!profilingConfig.getPropertyKeys().contains(ALWAYS_ON_NODE_NAME)) {
       // Always On Profiling is managed by profiling.always_on.cpu_profiler node so if parent
       // node is missing then there is nothing to do.
-      return;
+      return null;
     }
 
     ProfilerConfiguration receivedConfiguration =
@@ -129,17 +177,14 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
             .setMemoryEnabled(receivedConfiguration.getMemoryEnabled())
             .build();
 
-    if (!currentConfiguration.equals(updatedConfiguration)) {
-      ProfilerConfiguration.SUPPLIER.configure(updatedConfiguration);
-      profilingSupervisor.requestReinitializeProfiling();
-    }
+    return currentConfiguration.equals(updatedConfiguration) ? null : updatedConfiguration;
   }
 
-  private void applySnapshotProfilingConfiguration(
-      DeclarativeConfigProperties distributionRemoteConfigProperties) {
+  @Nullable
+  private static SnapshotProfilingConfiguration prepareSnapshotProfilingUpdate(
+      DeclarativeConfigProperties profilingConfig) {
     SnapshotProfilingConfiguration receivedConfiguration =
-        SnapshotProfilingDeclarativeConfigurationFactory.create(
-            distributionRemoteConfigProperties.getStructured(PROFILING_NODE_NAME, empty()));
+        SnapshotProfilingDeclarativeConfigurationFactory.create(profilingConfig);
 
     SnapshotProfilingConfiguration currentConfiguration =
         SnapshotProfilingConfiguration.SUPPLIER.get();
@@ -152,10 +197,7 @@ public class RemoteConfigProcessorImpl implements RemoteConfigProcessor {
             .setLocksEnabled(receivedConfiguration.getLocksEnabled())
             .build();
 
-    if (!currentConfiguration.equals(updatedConfiguration)) {
-      SnapshotProfilingConfiguration.SUPPLIER.configure(updatedConfiguration);
-      snapshotProfilingSupervisor.requestReinitializeProfiling();
-    }
+    return currentConfiguration.equals(updatedConfiguration) ? null : updatedConfiguration;
   }
 
   @VisibleForTesting

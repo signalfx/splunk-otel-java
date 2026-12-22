@@ -44,7 +44,10 @@ class PostgreSqlTest extends AbstractConnectionUsingDbContextPropagationTest {
   private static final Logger logger = LoggerFactory.getLogger(PostgreSqlTest.class);
 
   @RegisterExtension
-  static final AgentInstrumentationExtension testing = AgentInstrumentationExtension.create();
+  static final AgentInstrumentationExtension testing =
+      AgentInstrumentationExtension.builder()
+          .allowAdditionalSpanScopes("io.opentelemetry.jdbc")
+          .build();
 
   private static final PostgreSQLContainer postgres =
       new PostgreSQLContainer("postgres:9.6.8")

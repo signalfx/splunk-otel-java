@@ -38,7 +38,10 @@ class SqlServerTest extends AbstractConnectionUsingDbContextPropagationTest {
   private static final Logger logger = LoggerFactory.getLogger(SqlServerTest.class);
 
   @RegisterExtension
-  static final AgentInstrumentationExtension testing = AgentInstrumentationExtension.create();
+  static final AgentInstrumentationExtension testing =
+      AgentInstrumentationExtension.builder()
+          .allowAdditionalSpanScopes("io.opentelemetry.jdbc")
+          .build();
 
   private static final MSSQLServerContainer sqlServer =
       new MSSQLServerContainer("mcr.microsoft.com/mssql/server:2022-latest")

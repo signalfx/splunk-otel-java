@@ -36,7 +36,10 @@ class MySqlTest extends AbstractConnectionUsingDbContextPropagationTest {
   private static final Logger logger = LoggerFactory.getLogger(MySqlTest.class);
 
   @RegisterExtension
-  static final AgentInstrumentationExtension testing = AgentInstrumentationExtension.create();
+  static final AgentInstrumentationExtension testing =
+      AgentInstrumentationExtension.builder()
+          .allowAdditionalSpanScopes("io.opentelemetry.jdbc")
+          .build();
 
   private static final MySQLContainer server =
       new MySQLContainer("mysql:8.0.32").withLogConsumer(new Slf4jLogConsumer(logger));

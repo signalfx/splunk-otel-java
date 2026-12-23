@@ -36,7 +36,10 @@ class MariaDbTest extends AbstractConnectionUsingDbContextPropagationTest {
   private static final Logger logger = LoggerFactory.getLogger(MariaDbTest.class);
 
   @RegisterExtension
-  static final AgentInstrumentationExtension testing = AgentInstrumentationExtension.create();
+  static final AgentInstrumentationExtension testing =
+      AgentInstrumentationExtension.builder()
+          .allowAdditionalSpanScopes("io.opentelemetry.jdbc")
+          .build();
 
   private static final MariaDBContainer server =
       new MariaDBContainer("mariadb:10.3.6")

@@ -32,7 +32,10 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 // This test has "test/config/nocode.yml" applied to it by the gradle environment setting
 class NocodeInstrumentationTest {
   @RegisterExtension
-  static final InstrumentationExtension testing = AgentInstrumentationExtension.create();
+  static final InstrumentationExtension testing =
+      AgentInstrumentationExtension.builder()
+          .allowAdditionalSpanScopes("com.splunk.nocode")
+          .build();
 
   @Test
   void testBasicMethod() {

@@ -36,7 +36,10 @@ class OracleTest extends AbstractConnectionUsingDbContextPropagationTest {
   private static final Logger logger = LoggerFactory.getLogger(OracleTest.class);
 
   @RegisterExtension
-  static final AgentInstrumentationExtension testing = AgentInstrumentationExtension.create();
+  static final AgentInstrumentationExtension testing =
+      AgentInstrumentationExtension.builder()
+          .allowAdditionalSpanScopes("io.opentelemetry.jdbc")
+          .build();
 
   private static final OracleContainer oracle =
       new OracleContainer("gvenzl/oracle-free:slim-faststart")

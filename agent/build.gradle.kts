@@ -1,12 +1,18 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import com.github.jk1.license.filter.LicenseBundleNormalizer
 import com.github.jk1.license.render.InventoryMarkdownReportRenderer
+import org.gradle.api.artifacts.ModuleVersionIdentifier
+import org.spdx.sbom.gradle.SpdxSbomTask
+import org.spdx.sbom.gradle.extensions.DefaultSpdxSbomTaskExtension
+import java.net.URI
+import java.util.UUID
 
 plugins {
   id("maven-publish")
   id("signing")
   id("splunk.shadow-conventions")
   id("com.github.jk1.dependency-license-report")
+  id("org.spdx.sbom")
 }
 
 base.archivesName.set("splunk-otel-javaagent")
@@ -31,6 +37,10 @@ val upstreamAgent = configurations.create("upstreamAgent") {
   isCanBeResolved = true
   isCanBeConsumed = false
 }
+val upstreamSbom = configurations.create("upstreamSbom") {
+  isCanBeResolved = true
+  isCanBeConsumed = false
+}
 
 val licenseReportDependencies = configurations.create("licenseReportDependencies") {
   extendsFrom(bootstrapLibs)
@@ -48,9 +58,65 @@ dependencies {
   javaagentLibs(project(":profiler"))
 
   upstreamAgent("io.opentelemetry.javaagent:opentelemetry-javaagent")
+  upstreamSbom("io.opentelemetry.javaagent:opentelemetry-javaagent") {
+    isTransitive = false
+    artifact {
+      classifier = "spdx"
+      extension = "json"
+      type = "json"
+    }
+  }
 }
 
 val javaagentDependencies = dependencies
+
+spdxSbom {
+  targets {
+    create("splunk-otel-javaagent") {
+      configurations.set(listOf(bootstrapLibs.name, javaagentLibs.name, upstreamAgent.name))
+      outputFile.set(layout.buildDirectory.file("sbom/splunk-dependencies.spdx.json"))
+      scm {
+        uri.set("https://github.com/signalfx/splunk-otel-java")
+        revision.set(
+          providers.environmentVariable("CI_COMMIT_SHA")
+            .orElse(providers.environmentVariable("GITHUB_SHA"))
+            .orElse(providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText.map { it.trim() })
+        )
+      }
+      document {
+        name.set("splunk-otel-javaagent")
+        packageSupplier.set("Organization: Splunk Inc.")
+        namespace.set("https://github.com/signalfx/splunk-otel-java/spdx/" + UUID.randomUUID())
+      }
+    }
+  }
+}
+
+val splunkSbom = tasks.named<SpdxSbomTask>("spdxSbomForSplunk-otel-javaagent") {
+  taskExtension.set(object : DefaultSpdxSbomTaskExtension() {
+    // Describe public artifacts even when CI resolves them through a repository mirror.
+    override fun mapRepoUri(original: URI?, moduleId: ModuleVersionIdentifier): URI = URI.create(if (moduleId.version.endsWith("-SNAPSHOT")) {
+      "https://central.sonatype.com/repository/maven-snapshots/"
+    } else {
+      "https://repo.maven.apache.org/maven2/"
+    })
+  })
+}
+
+val upstreamJarArtifact = upstreamAgent.incoming.artifacts.resolvedArtifacts.map { it.single() }
+val upstreamSbomArtifact = upstreamSbom.incoming.artifacts.resolvedArtifacts.map { it.single() }
+val agentSbom = tasks.register<MergeSpdxSbomTask>("mergeSpdxSbom") {
+  distributionSbom.set(splunkSbom.flatMap { it.outputFile })
+  supplierSbom.set(layout.file(upstreamSbomArtifact.map { it.file }))
+  supplierJar.set(layout.file(upstreamJarArtifact.map { it.file }))
+  // Snapshot identities include the timestamp/build number, not just the -SNAPSHOT version.
+  jarComponent.set(upstreamJarArtifact.map { it.id.componentIdentifier.displayName })
+  sbomComponent.set(upstreamSbomArtifact.map { it.id.componentIdentifier.displayName })
+  outputFile.set(layout.buildDirectory.file("spdx/splunk-otel-javaagent.spdx.json"))
+}
+tasks.named("spdxSbom") {
+  dependsOn(agentSbom)
+}
 
 // collect all instrumentation sub projects
 project(":instrumentation").subprojects {
@@ -181,6 +247,11 @@ tasks {
         artifact(mainShadowJar)
         artifact(t.named("sourcesJar"))
         artifact(t.named("javadocJar"))
+        artifact(agentSbom.flatMap { it.outputFile }) {
+          classifier = "spdx"
+          extension = "json"
+          builtBy(agentSbom)
+        }
 
         pom {
           name.set("Splunk Distribution of OpenTelemetry Java")
